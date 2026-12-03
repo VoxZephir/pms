@@ -96,7 +96,9 @@ RULES: list[tuple[str, str, str]] = [
     ("Logement", "Redevance TV", r"SERAFE|Billag"),
     ("Logement", "Ameublement & bricolage",
      _any("IKEA", r"OBI\b", "Jumbo", "Hornbach", "Micasa", "Pfister", "Casi Casa",
-          "Depot", "BELWAG", "Cemplus", "De Tuinen", r"MUJI\b")),
+          "Depot", "BELWAG", "Cemplus", "De Tuinen", r"MUJI\b",
+          # An appliance shop (washing machine, dryer), despite the name.
+          "Noele TV")),
 
     # --- Health & insurance ----------------------------------------------
     ("Santé & assurance", "Assurance maladie",
@@ -177,7 +179,7 @@ RULES: list[tuple[str, str, str]] = [
           "Laederach", "Maison Cailler", "Brezelkönig", "BRIOCHE DOREE", "Bread Store",
           r"L Epi Dore", "Bagel Shop", "Koekmakeri", "Chocolade", "Merveilleux",
           "Pâtisserie", "Patisserie", "Crêperie", "MARTINUCCI", "DOLCE SIENA",
-          "Aimé Pouly", "Fleur de Pains", "FOURNIL", "LA PARISIENNE", "PASTICCERIA",
+          "Fleur de Pains", "FOURNIL", "LA PARISIENNE", "PASTICCERIA",
           "Gelat", "GELATI", "Zuckerbaecker", "Baci di Berna", "Jamin",
           "F.LLI PERINI", "MAISON KERCK", "BOULANG")),
 
@@ -188,7 +190,9 @@ RULES: list[tuple[str, str, str]] = [
     ("Restaurants & bars", "Café & snack",
      _any("Caffe", "Café", "Cafe", "VICAFE", "Milchbar", "Starbucks", "Dunkin", "Vending",
           r"NYX\*", "Aperto", "KKiosk", r"Kiosk", "RELAY DAILY", "Kafi ", "Spettacolo",
-          "CERAMICAFE", "Tartines", "Elvetino")),
+          "CERAMICAFE", "Tartines", "Elvetino",
+          # A bakery chain, but the owner eats there: a meal out.
+          "Pouly")),
     ("Restaurants & bars", "Bar & sortie",
      _any(r"\bBar\b", "Barflyz", "Bowling", "Billiardino", r"\bClub\b", "Brasserie",
           "Brasseurs", "La Loge", "Guinguette", "Biergarten", "TAP HOUSE", "Paddy Reilly",
@@ -252,7 +256,9 @@ RULES: list[tuple[str, str, str]] = [
      _any("EUROPA PARK", "Cinéma", "Cinema", "Pathé", "Musée", "Museum", "Theater",
           "Théâtre", "Ticketcorner", r"ZOO\b", "Planet Bowl", "Piscine", "Patinoire",
           "Oper", "Landesmuseum", "LookOut", "Victoria hall", "Escape",
-          "Artistes Assoc", "Associations d")),
+          "Artistes Assoc", "Associations d",
+          # The Blue Cinema chain prints its operating company.
+          "Blue Entertainment")),
 ]
 
 def current(category: str, subcategory: str = "") -> tuple[str, str]:

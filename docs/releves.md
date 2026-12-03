@@ -187,3 +187,14 @@ solde après elle. À la fusion, une ligne inconnue par sa référence mais conn
 est la même (comparée seulement à ce que le ledger tenait avant cet export : deux lignes égales
 d'un même export restent deux). `Ledger.dedupe`, à chaque ingestion, retire un tel doublon
 déjà enregistré quand ses deux copies viennent de deux imports différents ; la console le dit.
+
+## Un virement imprimé « Paiement » tout court (03.12)
+
+Depuis le 23.11.2026, Swissquote imprime un virement sortant récent en un mot, « Paiement » :
+ni bénéficiaire, ni IBAN, là où il écrivait « Versement pour <bénéficiaire> » et le compte.
+Le PDF lui-même ne porte rien d'autre — le parser ne perd rien —, donc aucune règle ne peut
+classer la ligne : elle se classe à la main (une épingle tient, elle est indexée sur la
+référence). Si un export plus récent imprime le même mouvement (même clé, jour, montant et
+solde) avec son bénéficiaire, `ledger.fills_in` donne ce texte à la ligne nue ; l'inverse
+n'arrive jamais, une ligne ne perd pas un texte qu'elle avait. Un montant ou un solde
+différent reste un conflit, jamais complété. La console compte les lignes « complétées ».

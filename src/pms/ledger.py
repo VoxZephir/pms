@@ -68,6 +68,28 @@ def content_of(txn: Transaction) -> tuple | None:
     return (txn.account, txn.currency, txn.date, round(txn.amount, 2), round(txn.balance, 2))
 
 
+def fills_in(held: Transaction, incoming: Transaction) -> bool:
+    """Give a row the bank first printed bare the text a later export prints.
+
+    Since late November 2026 Swissquote prints a fresh outgoing transfer as
+    "Paiement" alone -- no payee, no IBAN -- where it used to print
+    "Versement pour <payee>" with the account. No rule can classify such a
+    row. If a later export prints the same movement (same key, day, amount
+    and balance) with its payee, that text replaces the bare one; the
+    reverse never happens, so a row never loses text it had. Amounts are
+    untouched, and pins key on (reference, currency), so they hold.
+    Returns whether the row changed.
+    """
+    bare = not held.merchant and not held.location and len(held.detail or []) <= 1
+    if not bare or len(incoming.detail or []) <= len(held.detail or []):
+        return False
+    held.kind = incoming.kind
+    held.merchant = incoming.merchant
+    held.location = incoming.location
+    held.detail = list(incoming.detail)
+    return True
+
+
 def key_of(txn: Transaction) -> str:
     """The identity of a movement: reference + currency (conversions share a ref).
 
@@ -254,7 +276,7 @@ class Ledger:
 
         digest = _digest(source) if source else ""
 
-        added, seen, conflicts = 0, 0, []
+        added, seen, enriched, conflicts = 0, 0, 0, []
         # What the ledger held before this export, by content: matched only
         # against those, so two equal rows of this one export stay two.
         by_content: dict[tuple, str] = {}
@@ -282,10 +304,14 @@ class Ledger:
                 added += 1
                 continue
             seen += 1
-            if (round(existing.amount, 2) != round(txn.amount, 2)
-                    or existing.date != txn.date
-                    or (existing.balance is not None and txn.balance is not None
-                        and round(existing.balance, 2) != round(txn.balance, 2))):
+            same_movement = not (
+                round(existing.amount, 2) != round(txn.amount, 2)
+                or existing.date != txn.date
+                or (existing.balance is not None and txn.balance is not None
+                    and round(existing.balance, 2) != round(txn.balance, 2)))
+            if same_movement and fills_in(existing, txn):
+                enriched += 1
+            if not same_movement:
                 conflicts.append({
                     "key": key,
                     "stored": f"{existing.date} {existing.amount:+.2f} "
@@ -308,6 +334,7 @@ class Ledger:
             "bank": getattr(statement, "bank", ""),
             "added": added,
             "already_known": seen,
+            "enriched": enriched,
             "conflicts": len(conflicts),
         }
 

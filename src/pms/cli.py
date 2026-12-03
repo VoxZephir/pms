@@ -215,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             print(f"{entry['file']}: {entry['rows']} lignes → "
                   f"{entry['added']} nouvelles, {entry['already_known']} déjà connues"
+                  + (f", {entry['enriched']} complétées (bénéficiaire)"
+                     if entry.get("enriched") else "")
                   + (f", {entry['conflicts']} EN CONFLIT" if entry["conflicts"] else ""))
             for conflict in entry["conflict_detail"][:5]:
                 print(f"    ! {conflict['key']}: stocké {conflict['stored']} "

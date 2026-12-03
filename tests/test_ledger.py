@@ -223,6 +223,54 @@ def test_already_known_rows_keep_their_first_import(tmp_path):
     assert rows["R2"].source != report_a["sha256"]
 
 
+# --- a row printed bare, printed in full later -------------------------------
+
+def _transfer(detail: list[str], balance: float = 900.0) -> Statement:
+    """One outgoing transfer, as an export prints it (payee invented)."""
+    row = Transaction(date=dt.date(2025, 3, 1), reference="R9", currency="CHF",
+                      amount=-100.0, value_date=dt.date(2025, 3, 1),
+                      balance=balance, kind=detail[0], merchant="",
+                      detail=list(detail))
+    return Statement(
+        holder="Test", iban="CH00 0000 0000 0000 0000 0",
+        period_start=dt.date(2025, 3, 1), period_end=dt.date(2025, 3, 1),
+        generated_on=dt.date(2025, 3, 1), reference_currency="CHF",
+        accounts=[], transactions=[row])
+
+
+FULL = ["Versement pour Régie Exemple SA", "IBAN : CH00 0000 0000 0000 0000 1",
+        "BIC/SWIFT : EXAMPLEXXX"]
+
+
+def test_a_bare_payment_takes_the_payee_a_later_export_prints(tmp_path):
+    ledger = Ledger(tmp_path / "ledger.json")
+    ledger.merge(_transfer(["Paiement"]))
+    report = ledger.merge(_transfer(FULL))
+
+    row = ledger.transactions["R9:CHF"]
+    assert report["enriched"] == 1 and report["added"] == 0
+    assert row.kind == FULL[0] and row.detail == FULL
+    assert row.amount == -100.0
+
+
+def test_a_row_never_loses_the_payee_it_had(tmp_path):
+    ledger = Ledger(tmp_path / "ledger.json")
+    ledger.merge(_transfer(FULL))
+    report = ledger.merge(_transfer(["Paiement"]))
+
+    assert report["enriched"] == 0
+    assert ledger.transactions["R9:CHF"].kind == FULL[0]
+
+
+def test_a_restated_row_is_a_conflict_not_an_enrichment(tmp_path):
+    ledger = Ledger(tmp_path / "ledger.json")
+    ledger.merge(_transfer(["Paiement"]))
+    report = ledger.merge(_transfer(FULL, balance=850.0))
+
+    assert report["conflicts"] == 1 and report["enriched"] == 0
+    assert ledger.transactions["R9:CHF"].kind == "Paiement"
+
+
 def test_forget_drops_rows_and_log_entry(tmp_path):
     a, b = tmp_path / "a.pdf", tmp_path / "b.pdf"
     a.write_bytes(b"statement-a")
