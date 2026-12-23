@@ -118,7 +118,8 @@ def _freedom(data, plan, projection: dict, wealth: dict) -> dict | None:
     ibkr = ibkr_module.load(data.path.with_name("ibkr.json"))
     parts = []
     if ibkr:
-        finpension = finpension_module.load(data.path.with_name("finpension.json"))
+        finpension = finpension_module.load(data.path.with_name("finpension.json"),
+                                            data.statement.transactions)
         crypto = crypto_module.load(data.path.with_name("crypto.json"))
         today = _evolution_row(data.statement, ibkr, finpension, data.statement.period_end, crypto, securities)
         worth = today["total"]

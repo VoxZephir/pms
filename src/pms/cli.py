@@ -9,6 +9,7 @@
     python -m pms --export out.xlsx  # the classified transactions as CSV or xlsx
     python -m pms --capture c.json   # merge a savings capture (docs/epargne.md)
     python -m pms --3a-value 10000 --on 2026-09-22  # a 3a value read in the app
+    python -m pms --3a-invested --on 2026-09-25     # the waiting 3a deposit was placed
     python -m pms --backup [DOSSIER] # zip and encrypt data/ and inbox/ (default: OneDrive)
     python -m pms --restore ARCHIVE  # decrypt a backup back into data/ and inbox/
     python -m pms --ibkr             # IBKR from its Flex Web Service (data/ibkr_flex.json)
@@ -117,7 +118,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--3a-value", dest="finp_value", type=float, metavar="CHF",
                     help="enregistrer une valeur 3a lue dans l'app finpension")
     ap.add_argument("--on", type=dt.date.fromisoformat, metavar="AAAA-MM-JJ",
-                    help="date de --3a-value (défaut : aujourd'hui)")
+                    help="date de --3a-value ou de --3a-invested (défaut : aujourd'hui)")
+    ap.add_argument("--3a-invested", dest="finp_invested", action="store_true",
+                    help="le versement 3a en attente (lu dans le relevé, compté en cash) "
+                         "a été investi à la date --on")
     ap.add_argument("--backup", nargs="?", const="", metavar="DOSSIER",
                     help="zipper et chiffrer data/ et inbox/ vers DOSSIER (défaut : "
                          "OneDrive/PMS-sauvegardes) ; rien n'est écrit si rien "
@@ -166,6 +170,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.finpension:
         return _finpension(args.ledger)
+
+    if args.finp_invested:
+        return _invested_3a(args.ledger, args.on or dt.date.today())
 
     if args.capture or args.finp_value is not None:
         return _capture(args)
@@ -296,6 +303,22 @@ def _finpension(ledger_path: Path) -> int:
         INBOX / "finpension", source)
     print(f"finpension : {snapshot['value']:.2f} CHF au {snapshot['value_as_of']} "
           f"(déposé {snapshot['deposits']:.2f}, frais {snapshot['fees']:.2f}) → {source}")
+    return 0
+
+
+def _invested_3a(ledger_path: Path, day: dt.date) -> int:
+    """The 3a transfers waiting in cash were invested on `day`."""
+    from . import finpension
+    from .web.store import Store
+    path = ledger_path.parent / "finpension.json"
+    if not ledger_path.exists() or not path.exists():
+        print("error: il faut un ledger et data/finpension.json", file=sys.stderr)
+        return 2
+    placed = finpension.invest(path, Store(ledger_path).statement.transactions, day)
+    for received, amount in placed:
+        print(f"3a : {amount:.2f} CHF versés le {received}, investis le {day}")
+    if not placed:
+        print("3a : aucun versement en attente à cette date")
     return 0
 
 

@@ -17,6 +17,12 @@ import json
 import re
 from pathlib import Path
 
+# What the ledger calls a transfer to the 3a (`categories.py`).
+SUBCATEGORY_3A = "Prévoyance 3a"
+# The bank's date of a transfer and the foundation's date of the same
+# deposit may differ by a weekend and a holiday.
+SAME_DEPOSIT_DAYS = 7
+
 
 def _num(value: str | None) -> float | None:
     if value is None or not value.strip():
@@ -116,6 +122,9 @@ def value_at(snapshot: dict, day: dt.date) -> float | None:
     by the portfolio's blended proxy ratio. Without proxies it falls back
     to a staircase -- flat between observations, which is what made the
     line trail the real account by hundreds of francs mid-year.
+
+    A deposit received since that observation is added to it, and one still
+    waiting to be invested is cash: it does not follow the indices.
     """
     observed = [(d, v) for d, v in snapshot["yearly"] if d <= day]
     if snapshot.get("value_as_of"):
@@ -132,24 +141,84 @@ def value_at(snapshot: dict, day: dt.date) -> float | None:
     if obs_date == day:
         return obs_value
 
+    invested, apart = obs_value, 0.0
+    for received, amount, placed in lots(snapshot):
+        if received > day or (received <= obs_date and placed and placed <= obs_date):
+            continue    # not there yet, or already inside the observed funds
+        if received <= obs_date:
+            invested -= amount
+        apart += amount * (_proxy_ratio(snapshot, placed, day)
+                           if placed and placed <= day else 1.0)
+    return round(invested * _proxy_ratio(snapshot, obs_date, day) + apart, 2)
+
+
+def _proxy_ratio(snapshot: dict, since: dt.date, day: dt.date) -> float:
+    """How far the funds moved from `since` to `day`, by their similar
+    indices, weighted by the holdings; 1 where no index says."""
     series_map = snapshot.get("proxy_series") or {}
     if not series_map:
-        return obs_value
+        return 1.0
     weights = []
     for isin, holding in snapshot["holdings"].items():
         series = series_map.get(PROXY_KEYS.get(snapshot.get("proxies", {}).get(isin, "")))
         weight = holding["shares"] * holding.get("price", 0.0)
         if weight <= 0 or not series:
             continue
-        base = _level_at(series, obs_date)
+        base = _level_at(series, since)
         now = _level_at(series, day)
         if not base or not now or base <= 0:
             continue
         weights.append((weight, now / base))
     if not weights:
-        return obs_value
-    total = sum(w for w, _ in weights)
-    return round(obs_value * sum(w * ratio for w, ratio in weights) / total, 2)
+        return 1.0
+    return sum(w * ratio for w, ratio in weights) / sum(w for w, _ in weights)
+
+
+def transfers(snapshot: dict | None, transactions) -> list[tuple[dt.date, float]]:
+    """The transfers to the 3a in the ledger dated after the journal ends: a
+    deposit sent last week is in the bank statement long before a
+    regenerated journal, which then takes over."""
+    end = None
+    try:
+        end = dt.date.fromisoformat((snapshot or {}).get("last") or "")
+    except ValueError:
+        pass
+    return sorted((t.date, round(-t.amount_chf, 2)) for t in transactions
+                  if t.subcategory == SUBCATEGORY_3A and t.amount_chf < 0
+                  and (end is None or t.date > end))
+
+
+def lots(snapshot: dict) -> list[tuple[dt.date, float, dt.date | None]]:
+    """Every deposit as (received, amount, invested on). One read in the
+    ledger only is cash until `--3a-invested` says when it was placed (None:
+    still waiting); one in the journal was placed on arrival, unless that
+    date was declared."""
+    placements = snapshot.get("placements") or []
+
+    def placed(day, default):
+        near = [(abs((sent - day).days), on) for sent, on in placements
+                if abs((sent - day).days) <= SAME_DEPOSIT_DAYS]
+        return max(min(near)[1], day) if near else default
+    return [*((day, amount, placed(day, day))
+              for day, amount in snapshot.get("deposit_entries", [])),
+            *((day, amount, placed(day, None))
+              for day, amount in snapshot.get("transfers", []))]
+
+
+def waiting(snapshot: dict | None, day: dt.date) -> float:
+    """The deposits received by `day` and not invested yet, in cash."""
+    return round(sum(amount for received, amount, placed in lots(snapshot or {})
+                     if received <= day and (placed is None or placed > day)), 2)
+
+
+def fund_shares(snapshot: dict | None) -> dict[str, float]:
+    """Each fund's share of the invested part (everything but the deposits
+    waiting), by ISIN; what is left to 1 is the small cash the foundation
+    keeps for its fees."""
+    held = (snapshot or {}).get("holdings") or {}
+    weights = {isin: h["shares"] * h.get("price", 0.0) for isin, h in held.items()}
+    total = sum(weights.values()) + (snapshot or {}).get("cash", 0.0)
+    return {isin: w / total for isin, w in weights.items()} if total else {}
 
 
 def fund_class(name: str) -> str:
@@ -210,8 +279,10 @@ def _deposits(raw: dict) -> list[tuple[dt.date, float]]:
     return sorted(out)
 
 
-def load(path: Path | str) -> dict | None:
-    """Normalize a captured snapshot, or None when absent or unreadable."""
+def load(path: Path | str, transactions=()) -> dict | None:
+    """Normalize a captured snapshot, or None when absent or unreadable.
+    With the ledger's `transactions`, the transfers its journal does not
+    know yet are deposits too (`transfers`)."""
     p = Path(path)
     if not p.exists():
         return None
@@ -223,9 +294,15 @@ def load(path: Path | str) -> dict | None:
         fees = float(raw.get("fees") or 0.0)
         yearly = [(dt.date.fromisoformat(d), float(v))
                   for d, v in raw.get("yearly", [])]
+        placements = [(dt.date.fromisoformat(sent), dt.date.fromisoformat(on))
+                      for sent, on in raw.get("placements", [])]
     except (KeyError, TypeError, ValueError, json.JSONDecodeError, OSError):
         return None
     yearly.sort()
+    sent = transfers(raw, transactions)
+    # The value read so far holds the transfers received by then, no later one.
+    deposits += sum(amount for day, amount in sent
+                    if day.isoformat() <= (raw.get("value_as_of") or ""))
     return {
         "captured_at": raw.get("captured_at") or "",
         "value": round(value, 2),
@@ -243,6 +320,8 @@ def load(path: Path | str) -> dict | None:
         "last": raw.get("last") or "",
         "fee_entries": _normalize_series(raw.get("fee_entries")),
         "deposit_entries": _deposits(raw),
+        "transfers": sent,
+        "placements": placements,
         "yearly": yearly,
         "gains": round(value - deposits, 2),
     }
@@ -280,6 +359,23 @@ def observe(path: Path | str, value: float, day: dt.date) -> dict:
     raw["captured_at"] = dt.date.today().isoformat()
     p.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
     return raw
+
+
+def invest(path: Path | str, transactions, day: dt.date) -> list[tuple[dt.date, float]]:
+    """Declare the transfers waiting in cash invested on `day`; from then on
+    they follow the funds' indices. Returns the ones it placed."""
+    p = Path(path)
+    snapshot = load(p, transactions)
+    if snapshot is None:
+        raise ValueError(f"snapshot 3a illisible : {p.name}")
+    placed = [(received, amount) for received, amount, on in lots(snapshot)
+              if on is None and received <= day]
+    if placed:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        raw.setdefault("placements", []).extend(
+            [received.isoformat(), day.isoformat()] for received, _ in placed)
+        p.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+    return placed
 
 
 def regenerate(journal_path: Path | str, reports_dir: Path | str,
@@ -340,6 +436,8 @@ def regenerate(journal_path: Path | str, reports_dir: Path | str,
                          for name, series
                          in (existing.get("proxy_series") or {}).items()},
         "proxies": existing.get("proxies") or {},
+        "placements": [[sent.isoformat(), on.isoformat()]
+                       for sent, on in existing.get("placements", [])],
     }
     path = Path(snapshot_path)
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -35,7 +35,7 @@ PILLAR3A_CEILING = {2021: 6883, 2022: 6883, 2023: 7056, 2024: 7056,
                     2025: 7258, 2026: 7258}
 # The first year whose gap can be bought back (OPP 3, art. 7a).
 BUYBACK_FROM = 2025
-SUBCATEGORY_3A = "Prévoyance 3a"
+SUBCATEGORY_3A = finpension_module.SUBCATEGORY_3A
 WITHHOLDING = "impôt à la source US"
 # How the return names the accounts: the primary bank is the one whose IBAN
 # names the ledger.
@@ -50,13 +50,6 @@ def ceiling(year: int) -> tuple[float, bool]:
     return float(PILLAR3A_CEILING[max(known)]), False
 
 
-def _journal_end(finpension: dict | None) -> dt.date | None:
-    try:
-        return dt.date.fromisoformat((finpension or {}).get("last") or "")
-    except ValueError:
-        return None
-
-
 def deposits_3a(finpension: dict | None, transactions,
                 year: int) -> list[tuple[dt.date, float, str]]:
     """The year's 3a deposits: the foundation's journal, then the transfers
@@ -65,11 +58,9 @@ def deposits_3a(finpension: dict | None, transactions,
     out = [(day, amount, "journal finpension")
            for day, amount in (finpension or {}).get("deposit_entries", [])
            if day.year == year and amount > 0]
-    journal_end = _journal_end(finpension)
-    for t in transactions:
-        if (t.subcategory == SUBCATEGORY_3A and t.amount_chf < 0 and t.date.year == year
-                and (journal_end is None or t.date > journal_end)):
-            out.append((t.date, round(-t.amount_chf, 2), "relevé bancaire"))
+    out += [(day, amount, "relevé bancaire")
+            for day, amount in finpension_module.transfers(finpension, transactions)
+            if day.year == year]
     return sorted(out)
 
 

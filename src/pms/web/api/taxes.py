@@ -48,7 +48,8 @@ def tax_data(args, today: dt.date | None = None) -> dict:
     ibkr = ibkr_module.load(data.path.with_name("ibkr.json"))
     if ibkr:
         ibkr["flows"] = ibkr_module.flows(ibkr, statement.transactions)
-    finpension = finpension_module.load(data.path.with_name("finpension.json"))
+    finpension = finpension_module.load(data.path.with_name("finpension.json"),
+                                        data.statement.transactions)
     crypto = crypto_module.load(data.path.with_name("crypto.json"))
     crypto = crypto if crypto and crypto.get("daily_series") else None
     settings = health.load_settings(data.path.with_name("health.json"))

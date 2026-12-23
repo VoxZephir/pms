@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from pms import finpension
 
@@ -214,3 +215,87 @@ def test_regenerate_keeps_the_declared_fund_fields_and_dates_the_fees(tmp_path):
     loaded = finpension.load(snapshot_path)
     assert loaded["fee_entries"] == [(dt.date(2025, 4, 7), 1.96),
                                      (dt.date(2025, 7, 7), 7.19)]
+
+
+def _with_a_transfer(tmp_path, **extra):
+    """A snapshot whose journal ends before a transfer the bank printed."""
+    path = tmp_path / "finpension.json"
+    path.write_text(json.dumps({
+        "value": 1000.0, "value_as_of": "2026-06-30", "deposits": 900.0,
+        "deposit_entries": [["2025-01-06", 900.0]], "last": "2026-07-07",
+        "yearly": [["2025-01-06", 900.0]], "cash": 0.0,
+        "holdings": {"CH123": {"shares": 1.0, "price": 100.0,
+                               "name": "Fonds", "class": "Actions"}},
+        "proxies": {"CH123": "SMI"},
+        "proxy_series": {"SMI": [["2026-06-30", 100.0], ["2026-12-10", 110.0],
+                                 ["2026-12-20", 121.0]]},
+        **extra}), encoding="utf-8")
+    rows = [SimpleNamespace(date=dt.date(2026, 12, 9), amount_chf=-500.0,
+                            subcategory=finpension.SUBCATEGORY_3A)]
+    return path, rows
+
+
+def test_a_transfer_the_journal_does_not_know_is_a_deposit_in_cash(tmp_path):
+    """In the value from the day it left the bank, still while the funds move."""
+    path, rows = _with_a_transfer(tmp_path)
+    data = finpension.load(path, rows)
+    assert data["transfers"] == [(dt.date(2026, 12, 9), 500.0)]
+    assert finpension.value_at(data, dt.date(2026, 12, 8)) == 1000.0
+    assert finpension.value_at(data, dt.date(2026, 12, 9)) == 1500.0
+    assert finpension.value_at(data, dt.date(2026, 12, 20)) == 1710.0   # 1000 x 1.21 + 500
+    assert finpension.waiting(data, dt.date(2026, 12, 8)) == 0.0
+    assert finpension.waiting(data, dt.date(2026, 12, 20)) == 500.0
+    # The value read in June does not hold it: neither do the gains.
+    assert data["deposits"] == 900.0 and data["gains"] == 100.0
+
+
+def test_a_reading_is_the_total_with_the_waiting_cash_in_it(tmp_path):
+    path, rows = _with_a_transfer(tmp_path)
+    finpension.observe(path, 1600.0, dt.date(2026, 12, 10))
+    data = finpension.load(path, rows)
+    assert finpension.value_at(data, dt.date(2026, 12, 20)) == 1710.0   # 1100 x 1.1 + 500
+    assert data["deposits"] == 1400.0 and data["gains"] == 200.0
+
+
+def test_an_invested_transfer_follows_the_funds(tmp_path):
+    path, rows = _with_a_transfer(tmp_path)
+    placed = finpension.invest(path, rows, dt.date(2026, 12, 10))
+    assert placed == [(dt.date(2026, 12, 9), 500.0)]
+    assert finpension.invest(path, rows, dt.date(2026, 12, 15)) == []   # once
+    data = finpension.load(path, rows)
+    assert finpension.waiting(data, dt.date(2026, 12, 9)) == 500.0
+    assert finpension.waiting(data, dt.date(2026, 12, 10)) == 0.0
+    assert finpension.value_at(data, dt.date(2026, 12, 20)) == 1760.0   # 1000 x 1.21 + 500 x 1.1
+
+
+def test_the_journal_takes_over_from_the_transfer(tmp_path):
+    """Once regenerated with the deposit in it, it is not counted twice."""
+    path, rows = _with_a_transfer(
+        tmp_path, last="2026-12-11",
+        deposit_entries=[["2025-01-06", 900.0], ["2026-12-10", 500.0]],
+        placements=[["2026-12-09", "2026-12-20"]])
+    data = finpension.load(path, rows)
+    assert data["transfers"] == []
+    assert finpension.waiting(data, dt.date(2026, 12, 15)) == 500.0
+    assert finpension.value_at(data, dt.date(2026, 12, 20)) == 1710.0
+
+
+def test_a_3a_deposit_is_neither_a_gain_nor_a_loss_on_any_curve(tmp_path):
+    """Each line of the base-100 curve takes the deposit out, on the day it
+    arrives in cash and on the day it goes into the funds."""
+    from pms.web.views import savings
+    path, rows = _with_a_transfer(tmp_path, proxies={})
+    finpension.invest(path, rows, dt.date(2026, 12, 15))
+    data = finpension.load(path, rows)
+    ibkr = {"nav": [], "positions": [], "cash": [], "fx_rate": 0.8}
+    book = savings.SavingsBook(SimpleNamespace(transactions=[]), ibkr, data)
+    held = {day: finpension.value_at(data, dt.date(2026, 12, day)) for day in (8, 10, 16)}
+    assert held == {8: 1000.0, 10: 1500.0, 16: 1500.0}
+    curve = [{"date": dt.date(2026, 12, day), "finp": held[day],
+              "finp_actions": held[day] - finpension.waiting(data, dt.date(2026, 12, day))}
+             for day in held]
+    for row in savings._indexed_rows(curve, ["finp", "finp_actions"], book):
+        assert row["finp"] == 100.0 and row["finp_actions"] == 100.0
+    parts = savings._savings_parts({**ibkr, "nav_chf": 0.0, "total": 1500.0, "other_accounts": []},
+                                   0.0, data, 1500.0, "asset", finp_waiting=500.0)
+    assert {p["name"]: p["value"] for p in parts} == {"Cash": 500.0, "Actions": 1000.0}

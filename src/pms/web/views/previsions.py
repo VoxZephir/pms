@@ -136,7 +136,8 @@ def _wealth(data, plan: plans_module.Plan, projection: dict) -> tuple[dict, int]
     ibkr = ibkr_module.load(data.path.with_name("ibkr.json"))
     if not ibkr:
         return {}, 0
-    finpension = finpension_module.load(data.path.with_name("finpension.json"))
+    finpension = finpension_module.load(data.path.with_name("finpension.json"),
+                                        data.statement.transactions)
     crypto = crypto_module.load(data.path.with_name("crypto.json"))
     securities = (holdings_module.load(data.path.with_name("holdings.json"))
                   if titres_mode(request.args) else [])

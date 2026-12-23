@@ -107,7 +107,8 @@ def savings():
                                   titres_other=holdings_module.value_on(
                                       [h for h in book.securities
                                        if holdings_module.kind_of(h) == holdings_module.OTHER], end),
-                                  titres_name=book.name("titres"))
+                                  titres_name=book.name("titres"),
+                                  finp_waiting=finpension_module.waiting(finpension, end))
     fees = _fees(custodian["total_chf"], custodian["count"], ibkr, finpension, values,
                  start, end, book.crypto)
     out["fees"] = fees
@@ -127,7 +128,8 @@ def savings():
                                        if holdings_module.kind_of(h) == holdings_module.OTHER], end)
     by_class = [p for p in _savings_parts(ibkr, values["swissquote"], finpension, values["finpension"],
                                           "asset", "total", book.crypto, values["crypto"], values["titres"],
-                                          titres_in_actions=True, titres_other=others)
+                                          titres_in_actions=True, titres_other=others,
+                                          finp_waiting=finpension_module.waiting(finpension, end))
                 if p["name"] != "Autres biens"]
     total_by_class = sum(p["value"] for p in by_class) or 1.0
     exposure = allocation_module.exposure(by_class, allocation_module.leverage(ibkr["positions"]))
@@ -276,7 +278,8 @@ def savings_book(data, titres: bool = True):
     ibkr = ibkr_module.load(data.path.with_name("ibkr.json"))
     if not ibkr:
         return None
-    finpension = finpension_module.load(data.path.with_name("finpension.json"))
+    finpension = finpension_module.load(data.path.with_name("finpension.json"),
+                                        data.statement.transactions)
     ibkr["flows"] = ibkr_module.flows(ibkr, data.statement.transactions)
     crypto = crypto_module.load(data.path.with_name("crypto.json"))
     securities = holdings_module.load(data.path.with_name("holdings.json")) if titres else []

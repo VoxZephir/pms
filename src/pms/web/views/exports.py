@@ -80,7 +80,8 @@ def tax_export():
     if not ibkr or data.empty:
         abort(404)
     ibkr["flows"] = ibkr_module.flows(ibkr, data.statement.transactions)
-    finpension = finpension_module.load(data.path.with_name("finpension.json"))
+    finpension = finpension_module.load(data.path.with_name("finpension.json"),
+                                        data.statement.transactions)
     crypto = crypto_module.load(data.path.with_name("crypto.json"))
     crypto = crypto if crypto and crypto.get("daily_series") else None
     years = tax_years(data.statement, ibkr, finpension, crypto, dt.date.today())

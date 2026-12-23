@@ -27,6 +27,7 @@ uv lock                                  # après une modification des dépendan
 .venv/Scripts/python -m pms --finpension        # régénérer le snapshot 3a depuis inbox/finpension/
 .venv/Scripts/python -m pms --capture c.json    # fusionner une capture d'épargne (skill /epargne)
 .venv/Scripts/python -m pms --3a-value X --on AAAA-MM-JJ   # une valeur 3a lue dans l'app
+.venv/Scripts/python -m pms --3a-invested --on AAAA-MM-JJ   # le versement 3a en attente (cash) a été investi
 .venv/Scripts/python -m pms --ibkr-journal      # l'export de transactions IBKR d'inbox/ibkr/
 .venv/Scripts/python -m pms --crypto            # relevé crypto Revolut (inbox/revolut/crypto/), valorisé jour par jour
 .venv/Scripts/python -m pms --crypto --crypto-qty ETH=0.5,SOL=10   # idem, staking calé sur l'app

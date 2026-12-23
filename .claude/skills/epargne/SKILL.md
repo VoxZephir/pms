@@ -187,6 +187,13 @@ Si l'utilisateur donne la valeur lue dans l'app finpension :
 
 La lecture précédente passe dans les observations (`yearly`) — sans ça la
 courbe se ré-ancre sur une lecture plus ancienne et saute d'un jour à l'autre.
+La valeur est le **total** de tous les portefeuilles finpension. Un versement 3a lu dans
+le relevé bancaire est déjà compté, en cash ; quand l'utilisateur dit qu'il est investi :
+
+```bash
+.venv/Scripts/python -m pms --3a-invested --on AAAA-MM-JJ
+```
+
 Sans valeur lue, les cours prolongés à l'étape 4 suffisent : le 3a est estimé
 depuis la dernière lecture.
 

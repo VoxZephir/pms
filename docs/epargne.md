@@ -241,6 +241,19 @@ reste un escalier silencieux. Mettre à jour : déposer les nouveaux documents d
 `inbox/finpension/` puis `python -m pms --finpension` (la régénération garde une
 reconstruction plus récente que le rapport, les proxies et leur mapping).
 
+**Un versement 3a se lit dans le relevé bancaire** (23.12). Le virement « Prévoyance 3a »
+daté après la fin du journal finpension (`finpension.transfers`) est un dépôt : il entre
+dans la valeur du 3a le jour où il quitte Swissquote, et n'est pas de la performance. Avant,
+seul le plafond le voyait — la valeur ne bougeait pas, puis la lecture suivante comptait le
+versement comme un gain. Il est du **cash** tant qu'on ne l'a pas dit investi (un nouveau
+portefeuille finpension reste en liquidités quelques jours) : il ne suit pas les indices et
+la répartition le compte en Cash (`waiting`). `python -m pms --3a-invested --on DATE` le
+déclare placé (`placements` dans le snapshot) ; il suit alors les fonds déjà connus, seuls
+décrits jusqu'au prochain journal. Une lecture (`--3a-value`) est toujours le **total** des
+portefeuilles, versement en attente compris. Un journal régénéré qui contient le dépôt prend
+le relais. Au passage, les parts du 3a se somment à sa valeur : le petit cash du journal
+s'ajoutait à des fonds qui la remplissaient déjà.
+
 **Recapturer : la skill `/epargne`, et `--capture`.** La mise à jour du 22.09 s'est faite
 par scripts écrits à la main, et elle a commis les deux erreurs que `snapshots.py` rend
 désormais impossibles :

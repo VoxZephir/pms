@@ -77,7 +77,8 @@ def floor_notice(data) -> dict | None:
 
 def pillar3a_notice(data, today: dt.date | None = None) -> dict | None:
     """The 3a room left before December 31, from November (`fiscal`)."""
-    finpension = finpension_module.load(data.path.with_name("finpension.json"))
+    finpension = finpension_module.load(data.path.with_name("finpension.json"),
+                                        data.statement.transactions)
     return fiscal.pillar3a_reminder(finpension, data.statement.transactions, today or dt.date.today())
 
 

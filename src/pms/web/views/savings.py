@@ -93,8 +93,34 @@ def _ibkr_share(key: str, ibkr: dict) -> float:
 
 # The curve keys that carry the Swissquote balance, and so its flows.
 _SWISS_KEYS = ("swiss", "cash", "total", "chf")
+# The keys that carry the whole 3a, then those that carry its cash: a deposit
+# lands there, and leaves it for the funds the day it is invested.
+_FINP_KEYS = ("finp", "total", "chf")
+_FINP_CASH_KEYS = ("cash", "finp_cash")
 # The keys that carry the crypto pocket: priced in dollars, no region.
 _CRYPTO_KEYS = ("crypto", "total", "usd", "geo_Autres")
+
+
+def _finp_share(key: str, finpension: dict | None) -> float:
+    """The share of the 3a's invested part one curve key carries."""
+    funds = finpension_module.fund_shares(finpension)
+    if key in ("actions", "finp_actions"):
+        return sum(funds.values())
+    if key.startswith("fund_"):
+        return funds.get(key[len("fund_"):], 0.0)
+    for prefix in ("finp_geo_", "geo_"):
+        if key.startswith(prefix):
+            return sum(share * pct / 100 for isin, share in funds.items()
+                       for region, pct in _regions(finpension["holdings"][isin])
+                       if region == key[len(prefix):])
+    return 0.0
+
+
+def _regions(holding: dict) -> list[tuple[str, float]]:
+    """A fund's declared geography, the emerging countries as one region."""
+    return [("Émergents" if name in ("Chine", "Inde", "Taïwan") else name, pct)
+            for name, pct in (holding.get("geography") or {"Autres": 100}).items()]
+
 
 def _benchmarks(ibkr: dict, finpension: dict | None,
                 available: dict | None = None,
@@ -221,7 +247,8 @@ class SavingsBook:
     * IBKR is worth nothing before its first NAV point, and its opening value
       is money arriving -- funded from outside the ledger, it read as a gain
       in the total (far too high in base 100);
-    * a 3a deposit is a flow into the 3a;
+    * a 3a deposit is a flow into the 3a, read in the ledger until the
+      foundation's journal has it;
     * a crypto purchase is a flow into the crypto pocket, and out of the
       cash it was paid from -- Revolut's euros, which the cash therefore
       counts (`analysis.cash_points`); a staking reward is return.
@@ -250,7 +277,7 @@ class SavingsBook:
         for day, amount in [*(series[:1]), *ibkr.get("flows", [])]:
             self._ibkr[day] = self._ibkr.get(day, 0.0) + amount
         self._finp: dict[dt.date, float] = {}
-        for day, amount in (finpension or {}).get("deposit_entries", []):
+        for day, amount, _ in finpension_module.lots(finpension or {}):
             self._finp[day] = self._finp.get(day, 0.0) + amount
         self._values: dict[tuple[str, dt.date], float] = {}
         self._cumulative: dict[str, tuple[list, list]] = {}
@@ -430,6 +457,14 @@ def _key_flows_dated(key: str, book: SavingsBook, after: dt.date,
     if key in _CRYPTO_KEYS:
         for day, amount in book.crypto_flows(after, until):
             by_day[day] = by_day.get(day, 0.0) + amount
+    in_cash = key in _FINP_CASH_KEYS
+    funds = (-sum(finpension_module.fund_shares(book.finpension).values()) if in_cash
+             else _finp_share(key, book.finpension))
+    for received, amount, placed in finpension_module.lots(book.finpension or {}):
+        if (key in _FINP_KEYS or in_cash) and after < received <= until:
+            by_day[received] = by_day.get(received, 0.0) + amount
+        if funds and placed and after < placed <= until:
+            by_day[placed] = by_day.get(placed, 0.0) + funds * amount
     return sorted(by_day.items())
 
 
@@ -911,7 +946,8 @@ def _savings_parts(ibkr: dict, swiss: float, finpension: dict | None,
                    crypto_value: float = 0.0, titres_value: float = 0.0,
                    titres_in_actions: bool = False,
                    titres_each: list[tuple[str, float]] | None = None,
-                   titres_other: float = 0.0, titres_name: str = "Titres non cotés") -> list[dict]:
+                   titres_other: float = 0.0, titres_name: str = "Titres non cotés",
+                   finp_waiting: float = 0.0) -> list[dict]:
     """The savings split for the bar, one of three views of the same money.
 
     By account (the default), by currency, or by asset class. A focus
@@ -925,6 +961,8 @@ def _savings_parts(ibkr: dict, swiss: float, finpension: dict | None,
     The allocation asks `titres_in_actions`: its targets name classes, and a
     part no target names is aimed at zero -- it would propose selling a
     share nobody can sell. It leaves the other goods out itself.
+
+    `finp_waiting`, of `finp_value`, is the 3a deposit not invested yet: cash.
     """
     finp = finp_value
     nav = ibkr["nav_chf"]
@@ -935,11 +973,13 @@ def _savings_parts(ibkr: dict, swiss: float, finpension: dict | None,
     usd_cash_chf = usd_cash * ibkr["fx_rate"] if usd_cash and ibkr["fx_rate"] \
         else 0.0
     total_cash = chf_cash + usd_cash_chf
-    holdings = (finpension["holdings"].values() if finpension else [])
-    fund_weight = sum(h["shares"] * h.get("price", 0.0) for h in holdings)
-    finp_cash_amt = finpension.get("cash", 0.0) if finpension else 0.0
-    fund_total = fund_weight + finp_cash_amt
-    cash_share = finp_cash_amt / fund_total if fund_total else 0.0
+    # The 3a in francs per fund, and the rest of it in cash: the parts add up
+    # to its value (the cash was once added on top of funds already filling it).
+    # A snapshot that declares neither funds nor cash cannot say: "Autres".
+    funds = [(finpension["holdings"][isin], (finp - finp_waiting) * share)
+             for isin, share in finpension_module.fund_shares(finpension).items()] if finp else []
+    known = bool(funds) or bool(finpension and finpension.get("cash"))
+    finp_cash_amt = finp - sum(v for _, v in funds) if known else finp_waiting
     # The whole-portfolio cash pool for the total views: Swissquote, the
     # brokerage cash (converted), and the 3a's cash balance.
     cash = swiss + usd_cash_chf + finp_cash_amt
@@ -979,36 +1019,22 @@ def _savings_parts(ibkr: dict, swiss: float, finpension: dict | None,
         if split == "currency":
             parts = [("CHF", round(finp, 2))]
         else:
-            parts = [("Cash", round(finp * cash_share, 2))]
+            parts = [("Cash", round(finp_cash_amt, 2))]
             if split == "asset":
                 classes: dict[str, float] = {}
-                for holding in holdings:
-                    weight = holding["shares"] * holding.get("price", 0.0)
-                    classes[holding["class"]] = classes.get(holding["class"],
-                                                            0.0) + weight
-                for name, value in classes.items():
-                    parts.append((name, round(finp * value / fund_weight, 2)
-                                  if fund_weight else 0.0))
+                for holding, value in funds:
+                    classes[holding["class"]] = classes.get(holding["class"], 0.0) + value
+                parts += [(name, round(value, 2)) for name, value in classes.items()]
             elif split == "fund":
-                for holding in holdings:
-                    weight = holding["shares"] * holding.get("price", 0.0)
-                    parts.append((holding.get("short") or holding["name"],
-                                  round(finp * weight / fund_weight, 2)
-                                  if fund_weight else 0.0))
+                parts += [(holding.get("short") or holding["name"], round(value, 2))
+                          for holding, value in funds]
             elif split == "geo":
                 regions: dict[str, float] = {}
-                for holding in holdings:
-                    weight = holding["shares"] * holding.get("price", 0.0)
-                    geo = holding.get("geography") or {"Autres": 100}
-                    for name, pct in geo.items():
-                        name = "Émergents" if name in ("Chine", "Inde", "Taïwan") \
-                            else name
-                        regions[name] = regions.get(name, 0.0) \
-                            + weight * pct / 100
-                for name, value in sorted(regions.items(),
-                                          key=lambda kv: -kv[1]):
-                    parts.append((name, round(finp * value / fund_weight, 2)
-                                  if fund_weight else 0.0))
+                for holding, value in funds:
+                    for name, pct in _regions(holding):
+                        regions[name] = regions.get(name, 0.0) + value * pct / 100
+                parts += [(name, round(value, 2)) for name, value
+                          in sorted(regions.items(), key=lambda kv: -kv[1])]
             else:
                 parts = [("3a finpension", round(finp, 2))]
     elif focus == "swissquote":
@@ -1061,17 +1087,10 @@ def _savings_parts(ibkr: dict, swiss: float, finpension: dict | None,
                 classes[position["asset_class"]] = \
                     classes.get(position["asset_class"], 0.0) \
                     + position["value"]
-        if finp:
-            total_weight = sum(h["shares"] * h.get("price", 0.0)
-                               for h in finpension["holdings"].values())
-            if total_weight:
-                for holding in finpension["holdings"].values():
-                    weight = holding["shares"] * holding.get("price", 0.0)
-                    classes[holding["class"]] = \
-                        classes.get(holding["class"], 0.0) \
-                        + finp * weight / total_weight
-            else:
-                classes["Autres"] = classes.get("Autres", 0.0) + finp
+        for holding, value in funds:
+            classes[holding["class"]] = classes.get(holding["class"], 0.0) + value
+        if finp and not known:
+            classes["Autres"] = classes.get("Autres", 0.0) + finp - finp_waiting
         shares_value = titres_value - titres_other
         if shares_value and titres_in_actions:
             classes["Actions"] = classes.get("Actions", 0.0) + shares_value
@@ -1096,18 +1115,9 @@ def _savings_parts(ibkr: dict, swiss: float, finpension: dict | None,
             for name, pct in (position.get("geography") or {}).items():
                 regions[name] = regions.get(name, 0.0) \
                     + position["value"] * pct / 100
-        if finp:
-            total_weight = sum(h["shares"] * h.get("price", 0.0)
-                               for h in finpension["holdings"].values())
-            if total_weight:
-                for holding in finpension["holdings"].values():
-                    weight = holding["shares"] * holding.get("price", 0.0)
-                    geo = holding.get("geography") or {"Autres": 100}
-                    for name, pct in geo.items():
-                        name = "Émergents" if name in ("Chine", "Inde", "Taïwan") \
-                            else name
-                        regions[name] = regions.get(name, 0.0) \
-                            + finp * weight / total_weight * pct / 100
+        for holding, value in funds:
+            for name, pct in _regions(holding):
+                regions[name] = regions.get(name, 0.0) + value * pct / 100
         if titres_value:
             regions["Suisse"] = regions.get("Suisse", 0.0) + titres_value
         parts = [("Cash", round(cash, 2))]
@@ -1117,15 +1127,8 @@ def _savings_parts(ibkr: dict, swiss: float, finpension: dict | None,
         parts = [("Cash", round(cash, 2))]
         for position in ibkr["positions"]:
             parts.append((position["name"], round(position["value"], 2)))
-        if finp:
-            total_weight = sum(h["shares"] * h.get("price", 0.0)
-                               for h in finpension["holdings"].values())
-            if total_weight:
-                for holding in finpension["holdings"].values():
-                    weight = holding["shares"] * holding.get("price", 0.0)
-                    parts.append((
-                        holding.get("short") or holding["name"],
-                        round(finp * weight / total_weight, 2)))
+        parts += [(holding.get("short") or holding["name"], round(value, 2))
+                  for holding, value in funds]
         if crypto_value:
             parts.append(("Crypto", round(crypto_value, 2)))
         if titres_value:
@@ -1191,13 +1194,12 @@ def _evolution_row(statement, ibkr: dict, finpension: dict | None,
     usd_cash_chf = sum(c["amount"] for c in ibkr["cash"]
                        if c["currency"] != "CHF") * ibkr["fx_rate"]
     ibkr_cash_total = cash_chf + usd_cash_chf
-    finp_cash = finpension.get("cash", 0.0) if finpension else 0.0
-    fund_weight = sum(h["shares"] * h.get("price", 0.0)
-                      for h in (finpension["holdings"].values()
-                                if finpension else []))
-    fund_total = fund_weight + finp_cash
-    fund_share = fund_weight / fund_total if fund_total else 0.0
-    cash_share = finp_cash / fund_total if fund_total else 0.0
+    # A deposit waiting to be invested is cash; the funds share the rest.
+    waiting = finpension_module.waiting(finpension, point_day) if finp else 0.0
+    shares = finpension_module.fund_shares(finpension)
+    finp_funds = (finp - waiting) * sum(shares.values())
+    known = bool(shares) or bool(finpension and finpension.get("cash"))
+    finp_cash = finp - finp_funds if known else waiting
 
     row = {
         "date": point_day, "swiss": round(swiss, 2),
@@ -1212,9 +1214,9 @@ def _evolution_row(statement, ibkr: dict, finpension: dict | None,
         "chf": round(swiss + finp + cash_chf + titres, 2),
         "usd": (round(nav0 + coins, 2)
                 if nav is not None or started else None),
-        "cash": round(swiss + finp * cash_share, 2),
+        "cash": round(swiss + finp_cash, 2),
         # Listed equity only: the unlisted shares are their own line ("titres").
-        "actions": round(nav0 * 0.5 + finp * fund_share, 2),
+        "actions": round(nav0 * 0.5 + finp_funds, 2),
         "mf": round(nav * 0.5, 2) if nav is not None else None,
         "rss": round(nav, 2) if nav is not None else None,
         # The focused pocket's own breakdown: the breakdown views
@@ -1228,25 +1230,16 @@ def _evolution_row(statement, ibkr: dict, finpension: dict | None,
         "ibkr_actions": round(nav0 * 0.5, 2)
         if nav is not None else None,
         "ibkr_mf": round(nav * 0.5, 2) if nav is not None else None,
-        "finp_cash": round(finp * cash_share, 2) if finp_raw else None,
-        "finp_actions": round(finp * fund_share, 2)
+        "finp_cash": round(finp_cash, 2) if finp_raw else None,
+        "finp_actions": round(finp_funds, 2)
         if finp_raw else None,
     }
-    for isin, holding in (finpension["holdings"].items()
-                          if finpension else []):
-        weight = (holding["shares"] * holding.get("price", 0.0)
-                  / fund_weight) if fund_weight else 0.0
-        row[f"fund_{isin}"] = round(finp * weight, 2)
-        geo = holding.get("geography") or {"Autres": 100}
-        for region, pct in geo.items():
-            region = "Émergents" if region in ("Chine", "Inde", "Taïwan") \
-                else region
-            row[f"geo_{region}"] = round(
-                row.get(f"geo_{region}", 0.0) + finp * weight * pct / 100,
-                2)
-            row[f"finp_geo_{region}"] = round(
-                row.get(f"finp_geo_{region}", 0.0)
-                + finp * weight * pct / 100, 2)
+    for isin, share in shares.items():
+        value = (finp - waiting) * share
+        row[f"fund_{isin}"] = round(value, 2)
+        for region, pct in _regions(finpension["holdings"][isin]):
+            for key in (f"geo_{region}", f"finp_geo_{region}"):
+                row[key] = round(row.get(key, 0.0) + value * pct / 100, 2)
     for position in ibkr["positions"]:
         for region, pct in (position.get("geography") or {}).items():
             row[f"geo_{region}"] = round(
