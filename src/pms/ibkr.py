@@ -80,6 +80,7 @@ def load(path: Path | str) -> dict | None:
                 # value rather than refusing the whole file.
                 "value": float(pos.get("market_value_chf") or currency_value),
                 "value_currency": currency_value,
+                "quantity": float(pos.get("quantity") or 0.0),
                 "pnl": float(pos.get("unrealized_pnl_chf")
                              or pos.get("unrealized_pnl") or 0.0),
                 "pnl_currency": float(pos.get("unrealized_pnl") or 0.0),

@@ -61,6 +61,20 @@ def test_donations_and_training_are_found_by_name(held):
     assert y2024["donations"]["deductible"] == 0
 
 
+def test_a_3a_foundation_is_not_a_charity(held):
+    """The bank prints "finpension 3a Fondation de prévoyance": a deposit,
+    not a gift to a foundation."""
+    statement = copy.copy(held)
+    deposit = Transaction(date=dt.date(2025, 12, 16), reference="9990002", currency="CHF", amount=-1000.0,
+                          value_date=None, balance=None, kind="Versement pour finpension 3a Fondation de")
+    deposit.amount_chf, deposit.category, deposit.subcategory = \
+        -1000.0, "Épargne & investissement", "Prévoyance 3a"
+    statement.transactions = [*held.transactions, deposit]
+    _, items = _items(statement)
+    assert [r["label"] for r in items["donations"]["rows"]] == ["Croix-Rouge suisse"]
+    assert items["3a"]["amount"] >= 1000
+
+
 def test_the_3a_deducts_up_to_the_ceiling(held):
     statement = copy.copy(held)
     deposit = Transaction(date=dt.date(2025, 12, 15), reference="9990001", currency="CHF", amount=-8000.0,

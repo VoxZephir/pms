@@ -126,7 +126,11 @@ export interface Stacked {
   missing: boolean;
   window?: StackedRead;
   launch?: StackedRead | null;
-  position: null | { value: number; pnl: number; pnl_pct: number };
+  position: null | {
+    value: number; pnl: number; pnl_pct: number;
+    /** The same purchases, the same days, put elsewhere. */
+    instead: null | { since: string; purchases: number; stocks: number; replica: number };
+  };
   sources?: Record<string, string>;
   periods?: null | TrendPeriods;
 }
@@ -136,6 +140,7 @@ export interface Stacked {
 export interface TrendPeriods {
   rows: (TrendRead & { period: string; sources: string })[];
   total: TrendRead;
+  reading: string;
   note: string;
   estimated: boolean;
 }
@@ -144,6 +149,10 @@ export interface TrendRead {
   pocket: number; sg_trend: number; sg_cta: number; dbmf: number; gap_trend: number; gap_cta: number;
 }
 
+type Tone = "good" | "warn" | "bad";
+type Above = Record<"stocks" | "fund" | "leg" | "trend", number>;
+
+/** `fund`, `replica`, `stocks` in francs; `leg` and `trend` above cash. */
 export interface StackedRead {
   short: boolean;
   since?: string;
@@ -153,8 +162,11 @@ export interface StackedRead {
   span_days?: number;
   rows?: ({ date: string; sg_trend?: number | null; sg_cta?: number | null } & Record<StackedLine, number>)[];
   stats?: Record<StackedLine, StackedStat>;
-  tracking?: { difference: number; difference_pa: number | null; error_pa: number; corr: number | null; leg_corr_trend: number | null };
+  /** The pocket against DBMF, above cash: also the fund against its replica. */
+  gap?: { value: number; yearly: boolean; error_pa: number; corr: number | null; margin: number; settled: boolean; years_needed: number | null };
   regression?: null | { alpha_pa: number; beta_stocks: number; beta_trend: number; r2: number | null; days: number };
-  falls?: null | { months: number; of: number; stocks: number; fund: number; leg: number; leg_up: number };
-  verdict?: { tone: "good" | "warn" | "bad"; text: string }[];
+  falls?: null | (Above & { months: number; of: number; leg_up: number; worst: (Above & { month: string })[] });
+  years?: ({ year: number; from: string; to: string; partial: boolean } & Record<StackedLine, number>)[];
+  headline?: { tone: Tone; text: string };
+  verdict?: { id: string; question: string; answer: string; text: string; tone: Tone }[];
 }

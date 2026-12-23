@@ -258,7 +258,9 @@ def return_items(statement, year: int, *, net_income: float | None, finpension: 
         "note": "Les primes n'en font pas partie. Le décompte annuel de la caisse donne le chiffre exact.",
     })
 
-    gifts = [t for t in rows if t.amount_chf < 0 and (DONATIONS.search(t.label or "") or "Don" in t.subcategory)]
+    # A 3a foundation is a "Fondation" too: its deposit was deducted twice.
+    gifts = [t for t in rows if t.amount_chf < 0 and t.subcategory != fiscal.SUBCATEGORY_3A
+             and (DONATIONS.search(t.label or "") or "Don" in t.subcategory)]
     given = sum(-t.amount_chf for t in gifts)
     items.append({
         "key": "donations", "group": "deductions", "title": "Dons",

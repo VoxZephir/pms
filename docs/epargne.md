@@ -341,64 +341,90 @@ série *et* son étiquette : une série de prix n'est jamais rebaptisée rendeme
 Des repères qui s'arrêtent plus d'une semaine avant la fin de la fenêtre sont signalés
 comme les poches (`_stale_benchmarks`).
 
-## Le fonds empilé fait-il son travail ? (`stacked.py`, 22.11)
+## Le fonds empilé fait-il son travail ? (`stacked.py`, 22.11, refait le 23.12)
 
 RSST promet, pour chaque franc, un franc d'actions américaines **et** un franc de managed
 futures, le second financé au taux des bons du Trésor. Le panneau « RSST fait-il son
-travail ? » (`p-stacked`, sous « Baisses ») le mesure contre ce qu'il promet, jour par jour :
+travail ? » (`p-stacked`, sous « Baisses ») pose une question : il s'ouvre sur la réponse
+(`stacked.headline`), puis sur les cinq questions dont elle est faite (`stacked.verdict`,
+en mots, par Flask) :
 
-- **la réplique** : r(S&P 500 TR) + r(managed futures) − r(bons du Trésor). Les trois sont
-  lus en CHF ; les poids somment à 1, donc le change s'annule *exactement* — la réplique en
-  francs est la réplique en dollars convertie (testé, `test_the_franc_cancels_out_of_the_replica`) ;
-- **la jambe trend de RSST** : r(RSST) − r(S&P 500) + r(bons du Trésor), le fonds sans son
-  franc d'actions — le trend qu'il a vraiment livré, face à un fonds managed futures ordinaire ;
-- **une régression** des rendements excédentaires de RSST sur ceux du S&P 500 et du fonds
-  managed futures : bêta actions et bêta trend, 1 et 1 visés ; l'alpha est par an ;
-- **les mois où le S&P 500 baisse** (mois entiers seulement) : ce que font RSST et sa jambe
-  trend ces mois-là — la diversification, la raison d'être du second franc ;
-- **trois verdicts** en mots, calculés par Flask (`stacked.verdict`), avec leurs seuils.
+1. **le franc d'actions est-il là ?** bêta sur le S&P 500, 1 visé ;
+2. **le franc de trend est-il là ?** bêta et corrélation à DBMF, un autre fonds trend ;
+3. **ce trend rend-il autant que DBMF ?** l'écart, avec sa marge (plus bas) ;
+4. **a-t-il fait mieux que le S&P 500 seul ?** la question du porteur, absente de la
+   première version alors que la réponse, depuis le lancement, était non ;
+5. **amortit-il les baisses ?** la poche trend, les mois entiers où le S&P 500 recule.
+
+La réponse d'ensemble met l'exposition (ce que le fonds maîtrise) avant le résultat (ce que
+le marché a décidé). L'écart à DBMF n'y entre pas : il n'est pas établi.
+
+**Un seul écart, dit une fois.** RSST − réplique = RSST − (S&P 500 + DBMF − cash) = poche
+trend − DBMF, jour par jour. La première version en faisait deux verdicts et une tuile.
+
+**L'écart porte sa marge** (`stacked._margin`) : 1,96 erreur type. Trois ans d'un écart qui
+varie de 9 % par an ne départagent pas un moins bon modèle de la malchance ; tant que l'écart
+tient dans sa marge, il n'est jamais rouge, et le panneau dit combien d'années il faudrait.
+
+**Au-dessus du cash, pas en francs.** La poche et DBMF se lisent en (1+x)/(1+cash) − 1 : le
+change, que les deux portent, s'y annule exactement (`test_the_franc_does_not_pass_for_a_likeness`).
+En francs, le dollar commun passait pour une ressemblance (corrélation 0,82 au lieu de 0,74)
+et pour de la volatilité (16,0 % au lieu de 13,4 %). Les corrélations au S&P 500 et les mois de
+baisse suivent la même règle. Le fonds, le S&P 500 et la réplique restent en francs : c'est
+ce que le porteur touche. D'où deux courbes (« 100 CHF », « Poche trend »), jamais une seule
+avec sept lignes de deux unités.
+
+**La réplique** : r(S&P 500 TR) + r(DBMF) − r(bons du Trésor), lus en CHF ; les poids somment
+à 1, donc c'est la réplique en dollars convertie (`test_the_franc_cancels_out_of_the_replica`).
+
+**« Et avec ton argent ? »** (`stacked.same_money`) : chaque changement du nombre de parts dans
+le journal IBKR est un achat (ou une vente), refait le même jour pour le même montant dans le
+S&P 500 seul et dans la réplique, dividendes réinvestis des deux côtés. Si le journal
+n'explique pas les parts détenues aujourd'hui, rien n'est montré : la moitié des achats
+passerait pour le tout.
 
 Séries : `RSST` et `BIL` (bons du Trésor 1-3 mois) capturés par `--benchmarks` à côté du
 catalogue mais hors du menu des repères (`benchmarks.COMPONENTS`) ; `DBMF` entre au
-catalogue (« DBMF »), choisissable comme repère dans le bandeau et la
-courbe en base 100 ; DBMF est construit pour répliquer l'indice SG CTA. Toutes en clôtures US ajustées
-des dividendes : les quatre rendements d'un jour sont pris au même moment.
+catalogue, choisissable comme repère dans le bandeau et la courbe en base 100 ; il est
+construit pour répliquer l'indice SG CTA. Toutes en clôtures US ajustées des dividendes : les
+quatre rendements d'un jour sont pris au même moment.
 
-**DBMF est un repère, pas le modèle de RSST** (ReSolve fait son propre trend) : un écart à
-la réplique dit aussi que les deux trends diffèrent, et le bêta trend mesuré contre DBMF est
-tiré vers le bas pour la même raison (erreur sur la variable explicative). La corrélation de
-la jambe trend à DBMF dit à quel point ils se ressemblent.
+**DBMF est un repère, pas le modèle de RSST** (ReSolve fait son propre trend), et un repère
+exigeant : depuis 2024 il bat de loin l'indice qu'il réplique.
 
 **Fenêtre ou depuis le lancement**, bascule locale : le fonds (sept. 2023) est plus ancien
 que le relevé, si bien que « Tout l'historique » de la page ne le couvre pas ; Flask envoie
 les deux lectures, et « depuis le lancement » s'impose tant que la fenêtre a moins de
-40 jours de cotation (le mois en cours, le défaut). Le panneau n'apparaît que si IBKR
-détient RSST. Il juge le fonds, pas le moment des achats : la position est rappelée à part.
+40 jours de cotation (le mois en cours, le défaut). La réponse change avec la période, et
+c'est voulu : elle est écrite sous les dates. Le panneau n'apparaît que si IBKR détient RSST.
 
-**Contre les indices SG, en excès du cash** (`stacked.periods`, bas du panneau). SG ne publie
-pas l'historique de ses indices (flux publics : le mois et l'année en cours seulement, SG Trend
-figé depuis juillet 2025 ; BarclayHedge reprend les mêmes estimations du jour). Il n'y a donc
-pas de série quotidienne : des rendements totaux par période (années civiles, l'année en cours
-au dernier mois complet, ce mois seul), rassemblés à la main par la skill
-`analyse-poche-trend-rsst`, dans `data/trend_periods.json` (gitignoré ; le script qui l'écrit,
-`data/trend_periods.py`, est gardé dans son `meta`). La poche = RSST moins S&P 500 TR (moyenne
-des lectures multiplicative et additive, nette des frais du fonds) ; SG Trend, SG CTA et DBMF
-moins le cash ; cumul période après période ; écarts poche − SG Trend et DBMF − SG CTA (l'indice
-de DBMF). Chaque ligne garde ses sources (au survol), les cases déduites ou estimées sont
-signalées : ±1 point environ. Le même fichier alimente le tableau de bord de la skill.
+**Contre les indices SG** (`stacked.periods`, bas du panneau). SG ne publie pas l'historique de
+ses indices (flux publics : le mois et l'année en cours seulement, SG Trend figé depuis
+juillet 2025 ; BarclayHedge reprend les mêmes estimations du jour). Il n'y a donc pas de série
+quotidienne : des rendements par période (années civiles, l'année en cours, le dernier mois
+seul), rassemblés à la main par la skill `analyse-poche-trend-rsst`, dans
+`data/trend_periods.json` (gitignoré ; le script qui l'écrit, `data/trend_periods.py`, est gardé
+dans son `meta`). Chaque ligne garde ses sources (au survol) ; ±1 point environ par chiffre SG,
+et un écart cumulé plus petit que la racine du nombre de périodes est lu comme une égalité.
+
+**La poche et DBMF y sont chaînés jour par jour** depuis les séries, comme sur la courbe.
+La skill, elle, soustrait un rendement annuel du S&P 500 à un rendement annuel de RSST
+(`stacked.pocket`, gardé pour une période que les séries ne couvrent pas) : ça ignore le
+rebalancement quotidien, −6,0 % au lieu de −4,3 % en 2024, et de quoi changer le signe de
+l'écart cumulé à SG Trend. Le tableau de bord de la skill donne donc d'autres chiffres.
 
 **Les indices SG sur la courbe** (`stacked.overlay`) : deux lignes pointillées qui relient les
 fins de période (`debut`/`fin` de chaque ligne du fichier), jointes géométriquement, `None`
-hors de leurs ancres. En francs comme le reste : le facteur USD→CHF d'une période est lu sur
-DBMF lui-même (son mouvement en CHF sur son rendement en USD), le change étant le même pour
-tout actif en dollars. SG Trend part du niveau de la jambe trend à la première ancre, SG CTA
-de celui de DBMF : l'écart entre deux lignes appariées est la différence depuis ce jour-là.
-Une ancre hors de la fenêtre (ou une période manquante) arrête la ligne, on n'invente rien.
+hors de leurs ancres, au-dessus du cash comme le reste de cette courbe. SG Trend part du
+niveau de la poche à la première ancre, SG CTA de celui de DBMF : l'écart entre deux lignes
+appariées est la différence depuis ce jour-là. Une ancre hors de la fenêtre (ou une période
+manquante) arrête la ligne, on n'invente rien.
 
-Mesuré au 20.11.2026 depuis le lancement : RSST +12,3 %/an, réplique +18,2 %/an
-(écart −5,8 pts/an, frais compris) ; bêta actions 1,14, bêta trend 0,83 (R² 0,86) ;
-jambe trend +1,9 %/an contre +6,9 % pour DBMF (corrélation 0,82). Le franc d'actions est
-là ; c'est le trend de ReSolve qui a moins rendu que celui des grands CTA.
+Mesuré au 21.12.2026 depuis le lancement : bêta actions 1,12, bêta trend 0,84, corrélation à
+DBMF 0,74 ; poche trend +0,1 %/an au-dessus du cash contre +4,5 % pour DBMF, soit −4,4 pts à
+±9,8 près ; 100 CHF en valent 164, contre 167 dans le S&P 500 seul, avec une pire baisse de
+34 % contre 24 %. De janvier 2024 à novembre 2026, la poche et SG Trend sont à égalité
+(+4,3 % contre +2,5 %).
 
 ## Versements et valeur
 

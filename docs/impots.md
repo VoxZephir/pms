@@ -32,7 +32,8 @@ elle ne les code pas.
   ce que la caisse refacture au-delà de la prime, moins ses remboursements.
 - **Dons** : à des institutions repérées à leur nom (`taxes.DONATIONS`) ou classées dans
   une sous-catégorie « Dons » par une règle personnelle ; 100 CHF au moins dans l'année,
-  20 % du revenu net au plus.
+  20 % du revenu net au plus. Un virement « Prévoyance 3a » n'en est jamais un : le mot
+  « Fondation » du bénéficiaire le comptait deux fois, en 3a et en don.
 - **Formation continue** : repérée au nom de l'école, plafonnée.
 - **Transports** : tous les billets et abonnements de transports publics, sans déduction
   calculée : seul le trajet domicile – travail compte, le relevé ne le distingue pas.

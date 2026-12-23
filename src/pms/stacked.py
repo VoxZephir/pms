@@ -9,15 +9,21 @@ second franc:
 
 All three are read in francs, and the weights sum to one, so the franc's
 move cancels exactly: (1+f)(1+a) + (1+f)(1+b) - (1+f)(1+c) - 1 equals
-(1+f)(1+a+b-c) - 1, the USD replica converted. The same goes for the trend
-leg the fund actually delivered, r(RSST) - r(S&P 500) + r(T-bills): the
-fund with its stock franc taken out, back to a plain trend fund.
+(1+f)(1+a+b-c) - 1, the USD replica converted.
+
+What the fund did with its second franc -- the trend pocket, the fund
+without its stock franc -- is read above cash, and so is the trend fund it
+is compared with: (1+x)/(1+c) - 1 takes the franc out exactly. Read in
+francs, both carry the same USD/CHF moves, which passed for a likeness
+(correlation 0.82 instead of 0.74) and for volatility.
+
+The gap to the replica *is* the pocket's gap to that trend fund, day by
+day: fund - (stocks + trend - cash) = pocket - trend. It is one fact, said
+once, and with its margin: a few years of a gap this restless do not tell
+a worse model from bad luck.
 
 The managed-futures fund is a proxy (DBMF replicates the large CTAs; RSST
-runs ReSolve's own trend model): a gap to the replica is the fund's fees
-and its own model, not only a fault. The regression says which: a stock
-beta near 1 says the stock franc is there, a trend beta and the trend leg's
-correlation say how close its trend is to the industry's.
+runs ReSolve's own trend model).
 
 Daily US closes, all four, so a day's returns are the same moment.
 """
@@ -115,24 +121,69 @@ def regression(y: list[float], x1: list[float], x2: list[float]) -> dict | None:
             "r2": 1 - resid / total if total else None, "days": n}
 
 
+def _chain(returns: list[float]) -> float:
+    total = 1.0
+    for r in returns:
+        total *= 1 + r
+    return total - 1
+
+
+def _above(xs: list[float], cash: list[float]) -> list[float]:
+    """Returns above cash, day by day: the exchange rate both carry divides out."""
+    return [(1 + x) / (1 + c) - 1 for x, c in zip(xs, cash)]
+
+
 def _months(days: list[dt.date], returns: dict[str, list[float]],
             start: dt.date, end: dt.date) -> list[dict]:
     """Each calendar month wholly inside the window, every series chained
     over it. `days[i + 1]` is the day of `returns[k][i]`."""
-    by_month: dict[tuple[int, int], dict[str, float]] = {}
+    # A month the data enters or leaves halfway is not a month either.
+    start, end = max(start, days[0]), min(end, days[-1])
+    by_month: dict[tuple[int, int], list[int]] = {}
     for i, day in enumerate(days[1:]):
-        key = (day.year, day.month)
-        acc = by_month.setdefault(key, {k: 1.0 for k in returns})
-        for k, rs in returns.items():
-            acc[k] *= 1 + rs[i]
+        by_month.setdefault((day.year, day.month), []).append(i)
     out = []
-    for (y, m), acc in sorted(by_month.items()):
+    for (y, m), at in sorted(by_month.items()):
         first = dt.date(y, m, 1)
         last = (dt.date(y + (m == 12), m % 12 + 1, 1)) - dt.timedelta(days=1)
+        # The month's own weekdays, not its calendar edges: a series ending
+        # on Friday the 29th holds the whole month.
+        while last.weekday() > 4:
+            last -= dt.timedelta(days=1)
         if first < start or last > end:
             continue
-        out.append({"month": f"{y:04d}-{m:02d}", **{k: v - 1 for k, v in acc.items()}})
+        out.append({"month": f"{y:04d}-{m:02d}", **{k: _chain([rs[i] for i in at]) for k, rs in returns.items()}})
     return out
+
+
+def _years(days: list[dt.date], returns: dict[str, list[float]]) -> list[dict]:
+    """Each calendar year, `partial` when the data holds only a part of it
+    (the first days of January and the last of December are holidays)."""
+    by_year: dict[int, list[int]] = {}
+    for i, day in enumerate(days[1:]):
+        by_year.setdefault(day.year, []).append(i)
+    return [{"year": y, "from": days[at[0] + 1], "to": days[at[-1] + 1],
+             "partial": days[at[0]] < dt.date(y - 1, 12, 24) or days[at[0] + 1] > dt.date(y, 1, 7)
+             or days[at[-1] + 1] < dt.date(y, 12, 28),
+             **{k: _chain([rs[i] for i in at]) for k, rs in returns.items()}}
+            for y, at in sorted(by_year.items())]
+
+
+def _margin(gap: list[float], yearly: bool) -> dict:
+    """How far luck alone could carry a mean gap: 1.96 standard errors, per
+    year or over the period. `settled` when the gap is beyond it; else the
+    years of data it would take at the same pace."""
+    n, mean, sd = len(gap), _mean(gap), _std(gap)
+    error = 1.96 * sd / math.sqrt(n)
+    settled = abs(mean) > error
+    return {"margin": error * (TRADING_DAYS if yearly else n), "settled": settled,
+            "years_needed": ((1.96 * sd / mean) ** 2 / TRADING_DAYS
+                             if not settled and abs(mean) > 1e-9 else None)}
+
+
+# In francs, what the holder gets; above cash, what the second franc did.
+VALUE_LINES = ("fund", "replica", "stocks")
+POCKET_LINES = ("leg", "trend")
 
 
 def analyse(series: dict[str, list[tuple[dt.date, float]]], start: dt.date,
@@ -157,10 +208,15 @@ def analyse(series: dict[str, list[tuple[dt.date, float]]], start: dt.date,
         return {"short": True, "since": since, "days": max(len(days) - 1, 0)}
 
     r = {k: _returns([maps[k][d] for d in days]) for k in NEEDED}
-    replica = [s + t - c for s, t, c in zip(r[STOCKS], r[TREND], r[CASH])]
-    leg = [f - s + c for f, s, c in zip(r[FUND], r[STOCKS], r[CASH])]
-    lines = {"fund": r[FUND], "replica": replica, "stocks": r[STOCKS],
-             "trend": r[TREND], "leg": leg}
+    cash = r[CASH]
+    lines = {
+        "fund": r[FUND],
+        "replica": [s + t - c for s, t, c in zip(r[STOCKS], r[TREND], cash)],
+        "stocks": r[STOCKS],
+        "leg": _above([f - s + c for f, s, c in zip(r[FUND], r[STOCKS], cash)], cash),
+        "trend": _above(r[TREND], cash),
+    }
+    stocks_above, fund_above = _above(r[STOCKS], cash), _above(r[FUND], cash)
     levels = {k: _cumulate(v) for k, v in lines.items()}
     span = (days[-1] - days[0]).days
 
@@ -170,27 +226,25 @@ def analyse(series: dict[str, list[tuple[dt.date, float]]], start: dt.date,
         stats[k] = {"total": total, "annual": _annual(total, span),
                     "vol": _std(rs) * math.sqrt(TRADING_DAYS),
                     "drawdown": _drawdown(levels[k]),
-                    "corr_stocks": _corr(rs, r[STOCKS])}
+                    "corr_stocks": _corr(_above(rs, cash) if k in VALUE_LINES else rs, stocks_above)}
 
-    gap = [f - p for f, p in zip(r[FUND], replica)]
-    fund_a, rep_a = stats["fund"]["annual"], stats["replica"]["annual"]
-    tracking = {
-        "difference": stats["fund"]["total"] - stats["replica"]["total"],
-        "difference_pa": fund_a - rep_a if fund_a is not None and rep_a is not None else None,
-        "error_pa": _std(gap) * math.sqrt(TRADING_DAYS),
-        "corr": _corr(r[FUND], replica),
-        "leg_corr_trend": _corr(leg, r[TREND]),
-    }
-    excess = lambda k: [x - c for x, c in zip(r[k], r[CASH])]  # noqa: E731
-    fit = regression(excess(FUND), excess(STOCKS), excess(TREND))
+    # The one gap: the pocket minus the trend fund, which is also the fund
+    # minus its replica.
+    yearly = stats["leg"]["annual"] is not None
+    key = "annual" if yearly else "total"
+    daily = [a - b for a, b in zip(lines["leg"], lines["trend"])]
+    gap = {"value": stats["leg"][key] - stats["trend"][key], "yearly": yearly,
+           "error_pa": _std(daily) * math.sqrt(TRADING_DAYS),
+           "corr": _corr(lines["leg"], lines["trend"]), **_margin(daily, yearly)}
+    fit = regression(fund_above, stocks_above, lines["trend"])
 
-    months = _months(days, {"fund": r[FUND], "stocks": r[STOCKS], "leg": leg}, start, end)
-    down = [m for m in months if m["stocks"] < 0]
+    above = {"stocks": stocks_above, "fund": fund_above, "leg": lines["leg"], "trend": lines["trend"]}
+    months = _months(days, above, start, end)
+    down = sorted((m for m in months if m["stocks"] < 0), key=lambda m: m["stocks"])
     falls = ({"months": len(down), "of": len(months),
-              "stocks": _mean([m["stocks"] for m in down]),
-              "fund": _mean([m["fund"] for m in down]),
-              "leg": _mean([m["leg"] for m in down]),
-              "leg_up": sum(1 for m in down if m["leg"] > 0)} if down else None)
+              **{k: _mean([m[k] for m in down]) for k in above},
+              "leg_up": sum(1 for m in down if m["leg"] > 0),
+              "worst": down[:5]} if down else None)
 
     # At most ~260 points on screen: every n-th day, the last kept.
     step = max(1, len(days) // 260)
@@ -199,10 +253,48 @@ def analyse(series: dict[str, list[tuple[dt.date, float]]], start: dt.date,
         "short": False, "since": since, "from": days[0], "to": days[-1],
         "days": len(days) - 1, "span_days": span,
         "rows": [{"date": days[i], **{k: round(levels[k][i], 3) for k in lines}} for i in keep],
-        "stats": stats, "tracking": tracking, "regression": fit, "falls": falls,
+        "stats": stats, "gap": gap, "regression": fit, "falls": falls,
+        "years": _years(days, lines),
     }
     out["verdict"] = verdict(out)
+    out["headline"] = headline(out["verdict"])
     return out
+
+
+def same_money(series: dict[str, list[tuple[dt.date, float]]], holdings: list[dict],
+               name: str, quantity: float, value: float) -> dict | None:
+    """What the holder's own purchases would be worth had each gone, the same
+    day, into the S&P 500 alone or into the replica. Every change in the
+    share count is a purchase (or a sale, taken out the same way); today's
+    value of its shares is scaled by how much better or worse the other
+    choice did since, both with dividends reinvested.
+
+    None when the journal does not account for the shares held today: a
+    comparison on part of the purchases would pass for the whole."""
+    if any(not series.get(k) for k in NEEDED) or not holdings or not quantity:
+        return None
+    maps = {k: dict(series[k]) for k in NEEDED}
+    days = sorted(set.intersection(*(set(m) for m in maps.values())))
+    if len(days) < 2:
+        return None
+    r = {k: _returns([maps[k][d] for d in days]) for k in NEEDED}
+    levels = {"fund": _cumulate(r[FUND]), "stocks": _cumulate(r[STOCKS]),
+              "replica": _cumulate([s + t - c for s, t, c in zip(r[STOCKS], r[TREND], r[CASH])])}
+    lots, held = [], 0.0
+    for row in sorted(holdings, key=lambda h: str(h["date"])):
+        shares = float((row.get("shares") or {}).get(name, 0.0))
+        if abs(shares - held) > 1e-6:
+            lots.append((dt.date.fromisoformat(str(row["date"])[:10]), shares - held))
+        held = shares
+    if not lots or abs(held - quantity) > 0.005 * quantity or lots[0][0] < days[0]:
+        return None
+    totals = {"stocks": 0.0, "replica": 0.0}
+    for day, shares in lots:
+        at = max((i for i, d in enumerate(days) if d <= day), default=0)
+        for k in totals:
+            ratio = (levels[k][-1] / levels[k][at]) / (levels["fund"][-1] / levels["fund"][at])
+            totals[k] += value * shares / held * ratio
+    return {"since": lots[0][0], "purchases": sum(1 for _, n in lots if n > 0), **totals}
 
 
 INDEX_KEYS = ("sg_trend", "sg_cta", "dbmf")
@@ -234,12 +326,50 @@ def load_periods(path) -> dict | None:
         return None
 
 
-def periods(path) -> dict | None:
+def _against_indices(total: dict, rows: list[dict]) -> str:
+    """The table in two sentences. Each gathered figure is good to about a
+    point, so n of them chained to about the square root of n: a gap within
+    it is a tie."""
+    gap, other = total["gap_trend"], total["gap_cta"]
+    tie = abs(gap) <= math.sqrt(len(rows))
+    start = rows[0].get("debut")
+    since = f"Depuis le {dt.date.fromisoformat(start):%d.%m.%Y}, la" if start else "La"
+    first = (f"{since} poche trend a fait {_pct(total['pocket'] / 100)} au-dessus du cash, "
+             f"son indice {_pct(total['sg_trend'] / 100)} : "
+             + ("à égalité, à la précision de ces chiffres." if tie
+                else f"{_points(gap / 100)} {'devant' if gap > 0 else 'derrière'} lui."))
+    return first + (f" DBMF, lui, a fait {_points(other / 100)} par rapport au sien : "
+                    + ("c'est un repère exigeant." if other > 5 else "un repère ordinaire." if other > -5
+                       else "un repère facile à battre."))
+
+
+def _measured(series: dict | None, start: dt.date, end: dt.date) -> dict | None:
+    """The pocket and DBMF above cash from one day to another, in %, chained
+    from the daily series; None when those do not cover it."""
+    if not series or any(not series.get(k) for k in NEEDED):
+        return None
+    maps = {k: dict(series[k]) for k in NEEDED}
+    days = sorted(set.intersection(*(set(m) for m in maps.values())))
+    if not days or days[0] > start or days[-1] < end - dt.timedelta(days=5):
+        return None
+    base = max(i for i, d in enumerate(days) if d <= start)
+    days = [d for d in days[base:] if d <= end]
+    r = {k: _returns([maps[k][d] for d in days]) for k in NEEDED}
+    leg = [f - s + c for f, s, c in zip(r[FUND], r[STOCKS], r[CASH])]
+    return {"pocket": _chain(_above(leg, r[CASH])) * 100, "dbmf": _chain(_above(r[TREND], r[CASH])) * 100}
+
+
+def periods(path, series: dict | None = None) -> dict | None:
     """The trend pocket against the SG Trend Index, and DBMF against the SG
     CTA Index (its own index), period by period and cumulated, from
     `data/trend_periods.json` -- returns gathered by hand (the
     `analyse-poche-trend-rsst` skill): SG keeps its histories private, so no
-    daily series exists to compute this from. Each row keeps its sources."""
+    daily series exists to compute this from. Each row keeps its sources.
+
+    The pocket and DBMF do have daily `series`: given them, both are chained
+    from the days, so the table says what the curve draws. Taking a year's
+    S&P 500 off a year's RSST instead (`pocket`, the fallback) misses the
+    daily rebalancing, by more than a point in a year like 2024."""
     raw = load_periods(path)
     if raw is None:
         return None
@@ -251,37 +381,33 @@ def periods(path) -> dict | None:
     for r in rows:
         read = {"pocket": pocket(r["rsst"], r["sptr"]),
                 **{k: excess(r[k], r["cash"]) for k in INDEX_KEYS}}
+        if r.get("debut") and r.get("fin"):
+            read.update(_measured(series, dt.date.fromisoformat(r["debut"]),
+                                  dt.date.fromisoformat(r["fin"])) or {})
         for k in cum:
             cum[k] *= 1 + read[k] / 100
-        out.append({"period": r["periode"], **{k: round(v, 2) for k, v in read.items()},
-                    "gap_trend": round(read["pocket"] - read["sg_trend"], 2),
-                    "gap_cta": round(read["dbmf"] - read["sg_cta"], 2),
+        out.append({"period": r["periode"], **{k: round(v, 4) for k, v in read.items()},
+                    "gap_trend": round(read["pocket"] - read["sg_trend"], 4),
+                    "gap_cta": round(read["dbmf"] - read["sg_cta"], 4),
                     "sources": r.get("sources", "")})
     total = {k: round((v - 1) * 100, 2) for k, v in cum.items()}
     total["gap_trend"] = round(total["pocket"] - total["sg_trend"], 2)
     total["gap_cta"] = round(total["dbmf"] - total["sg_cta"], 2)
     note = next((m["value"] for m in raw.get("meta") or [] if m.get("label") == "Collecte"), "")
-    return {"rows": out, "total": total, "note": note,
+    return {"rows": out, "total": total, "note": note, "reading": _against_indices(total, rows),
             "estimated": any("est." in r.get("sources", "") or "déduit" in r.get("sources", "")
                              for r in rows)}
 
 
-def _level_on(series: list[tuple[dt.date, float]], day: dt.date) -> float | None:
-    before = [v for d, v in series if d <= day]
-    return before[-1] if before else None
-
-
-def overlay(read: dict, rows: list[dict], dbmf_chf: list[tuple[dt.date, float]]) -> None:
+def overlay(read: dict, rows: list[dict]) -> None:
     """Add the SG indices to a read's curve, in place: `sg_trend` next to the
-    trend leg, `sg_cta` next to DBMF. SG gives no daily series, only the
-    periods' returns (in USD), so each line is its anchors -- the periods'
-    ends -- joined geometrically, and None outside them.
+    trend pocket, `sg_cta` next to DBMF. SG gives no daily series, only the
+    periods' returns, so each line is its anchors -- the periods' ends --
+    joined geometrically, and None outside them.
 
-    In francs like the rest: a period's USD-to-CHF factor is read off DBMF
-    itself, its CHF level move over its USD return; the franc's move is the
-    same for every USD asset. Each line starts at the level of the line it
-    is compared with on the first anchor, so their gap is the difference
-    since then."""
+    Above cash like the pocket and DBMF, so no exchange rate enters. Each
+    line starts at the level of the line it is compared with on the first
+    anchor: their gap is the difference since then."""
     if not rows or read.get("short") or not read.get("rows"):
         return
     curve = read["rows"]
@@ -294,16 +420,12 @@ def overlay(read: dict, rows: list[dict], dbmf_chf: list[tuple[dt.date, float]])
             a, z = dt.date.fromisoformat(r["debut"]), dt.date.fromisoformat(r["fin"])
             if a < first or z > last:
                 continue
-            d0, d1 = _level_on(dbmf_chf, a), _level_on(dbmf_chf, z)
-            if not d0 or not d1:
-                continue
-            fx = (d1 / d0) / (1 + r["dbmf"] / 100)
             if anchors and anchors[-1][0] != a:
                 break                    # a gap between periods: stop there
             if not anchors:
                 start = next((row[ref] for row in reversed(curve) if row["date"] <= a), curve[0][ref])
                 anchors.append((a, start))
-            anchors.append((z, anchors[-1][1] * (1 + r[key] / 100) * fx))
+            anchors.append((z, anchors[-1][1] * (1 + excess(r[key], r["cash"]) / 100)))
         for row in curve:
             row[key] = None
         if len(anchors) < 2:
@@ -324,28 +446,76 @@ def _pct(v: float, signed: bool = True) -> str:
     return (("+" if v >= 0 else "−") if signed else "") + text + " %"
 
 
+def _points(v: float) -> str:
+    return ("+" if v >= 0 else "−") + f"{abs(v) * 100:.1f} pts"
+
+
 def verdict(read: dict) -> list[dict]:
-    """Three plain answers, each with its tone: is the stock franc there, is
-    the trend franc there, and what the fund cost against its replica."""
+    """The question, cut into the five it is made of, each answered from the
+    figures: `id`, `question`, `answer` (a word or two), `text`, `tone`."""
     out = []
-    fit, st, tr = read["regression"], read["stats"], read["tracking"]
-    yearly = st["fund"]["annual"] is not None
-    key = "annual" if yearly else "total"
-    unit = " par an" if yearly else " sur la période"
+    fit, st, gap, falls = read["regression"], read["stats"], read["gap"], read["falls"]
+    unit = " par an" if gap["yearly"] else " sur la période"
+    key = "annual" if gap["yearly"] else "total"
+
+    def say(id_: str, question: str, answer: str, text: str, tone: str) -> None:
+        out.append({"id": id_, "question": question, "answer": answer, "text": text, "tone": tone})
+
     if fit:
         b = fit["beta_stocks"]
         ok = 0.85 <= b <= 1.2
-        out.append({"tone": "good" if ok else "warn",
-                    "text": (f"Le franc d'actions est là : bêta de {b:.2f} sur le S&P 500 (1 visé)."
-                             if ok else f"Bêta de {b:.2f} sur le S&P 500, loin du 1 visé.")})
-    leg, trend = st["leg"][key], st["trend"][key]
-    gap = leg - trend
-    corr = tr["leg_corr_trend"]
-    out.append({"tone": "good" if gap >= -0.02 else "warn" if gap >= -0.05 else "bad",
-                "text": f"Sa jambe trend a rendu {_pct(leg)}{unit}, contre {_pct(trend)} pour un fonds "
-                        f"managed futures, DBMF" + (f" (corrélation {corr:.2f})." if corr is not None else ".")})
-    diff = tr["difference_pa"] if yearly else tr["difference"]
-    out.append({"tone": "good" if diff >= -0.015 else "warn" if diff >= -0.04 else "bad",
-                "text": f"Contre sa réplique (S&P 500 + managed futures − bons du Trésor) : "
-                        f"{_pct(diff)}{unit}, frais du fonds compris."})
+        say("stocks", "Le franc d'actions est-il là ?", "Oui" if ok else "Pas comme promis",
+            f"Quand le S&P 500 bouge de 1 %, cette part du fonds bouge de {b:.2f} % (1 visé).",
+            "good" if ok else "warn")
+        b, corr = fit["beta_trend"], gap["corr"] or 0.0
+        ok = b >= 0.6 and corr >= 0.6
+        say("trend", "Le franc de trend est-il là ?", "Oui" if ok else "Pas nettement",
+            f"Il suit DBMF, un autre fonds trend, avec un bêta de {b:.2f} et une corrélation de {corr:.2f}"
+            " (deux modèles différents : 1 n'est pas attendu).", "good" if ok else "warn")
+
+    text = (f"Au-dessus du cash, sa poche trend a fait {_pct(st['leg'][key])}{unit}, DBMF {_pct(st['trend'][key])}. "
+            f"L'écart est de {_points(gap['value'])}, à ±{gap['margin'] * 100:.1f} près")
+    if abs(gap["value"]) < 0.005:
+        answer, tone = "Oui", "good"
+        text += "."
+    elif gap["settled"]:
+        answer, tone = ("Oui, mieux", "good") if gap["value"] > 0 else ("Non", "bad")
+        text += " : plus que le hasard n'explique."
+    else:
+        answer, tone = ("Oui, jusqu'ici", "good") if gap["value"] > 0 else ("Pas jusqu'ici, sans preuve", "warn")
+        text += " : le hasard peut l'expliquer."
+        years = gap["years_needed"]
+        if years is not None and years < 100:
+            text += f" À ce rythme, il faudrait environ {max(1, round(years))} ans de données pour trancher."
+    say("model", "Ce trend rend-il autant que DBMF ?", answer, text, tone)
+
+    fund, stocks = st["fund"], st["stocks"]
+    ahead = fund["total"] - stocks["total"]
+    say("worth", "A-t-il fait mieux que le S&P 500 seul ?",
+        "Pareil" if abs(ahead) < 0.005 else "Oui" if ahead > 0 else "Non",
+        f"100 CHF en valent {100 * (1 + fund['total']):.0f}, contre {100 * (1 + stocks['total']):.0f} dans le S&P 500. "
+        f"Pire baisse : {_pct(fund['drawdown'])}, contre {_pct(stocks['drawdown'])}.",
+        "good" if ahead >= 0.005 else "warn" if ahead > -0.005 else "bad")
+
+    if falls:
+        share = falls["leg_up"] / falls["months"]
+        helps = falls["leg"] > 0 and share >= 0.5
+        hurts = falls["leg"] < 0 and share <= 0.5
+        say("falls", "Amortit-il les baisses ?", "Oui" if helps else "Non" if hurts else "Une fois sur deux",
+            f"Sur {falls['months']} mois de baisse du S&P 500, la poche trend en a gagné {falls['leg_up']} ; "
+            f"en moyenne {_pct(falls['leg'])}, quand le S&P 500 faisait {_pct(falls['stocks'])} "
+            f"et DBMF {_pct(falls['trend'])}.",
+            "good" if helps else "bad" if hurts else "warn")
     return out
+
+
+def headline(answers: list[dict]) -> dict:
+    """The panel's title, answered: the exposure first (what the fund
+    controls), then whether it paid (what the market decided)."""
+    tone = {a["id"]: a["tone"] for a in answers}
+    if any(tone.get(k, "good") != "good" for k in ("stocks", "trend")):
+        return {"tone": "warn", "text": "Pas comme promis : l'exposition annoncée ne se retrouve pas dans ses mouvements."}
+    if tone["worth"] == "good":
+        return {"tone": "good", "text": "Oui : l'exposition promise est là, et le second franc a payé."}
+    return {"tone": "warn", "text": "À moitié : l'exposition promise est là, mais le second franc "
+                                    "n'a rien ajouté au S&P 500 seul."}
