@@ -262,6 +262,7 @@ def test_the_savings_page_reads_the_fund_it_holds(client):
                                  "unrealized_pnl_pct": 5.0, "exposure": 2.0})
         ibkr_path.write_text(json.dumps(raw), encoding="utf-8")
         assert api(client, "/api/savings?preset=all")["stacked"]["missing"]
+        assert api(client, "/api/savings?preset=all")["stacked"]["fund"]["verdict"]
 
         high = store_.bounds[1]
         series = _series(n=500, seed=3)

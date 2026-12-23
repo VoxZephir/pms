@@ -133,6 +133,28 @@ export interface Stacked {
   };
   sources?: Record<string, string>;
   periods?: null | TrendPeriods;
+  fund: FundCheck;
+}
+
+/** One question of a verdict, answered: every word from the server. */
+export interface Answer {
+  id: string; question: string; answer: string; text: string; tone: Tone;
+  sources?: { name: string; url: string }[];
+}
+
+/** Could the fund close (`fund.py`). `sizes` and `family` in millions of
+ * dollars; `watched`: the day each source was last read on its own. */
+export interface FundCheck {
+  headline: { tone: Tone; text: string };
+  verdict: Answer[];
+  alerts: string[];
+  as_of: string; threshold: number;
+  sizes: { date: string; assets: number; shares: number | null }[];
+  family: { ticker: string; what: string; date: string; assets: number; before: number; change: number | null; small: boolean }[];
+  family_before: string;
+  unknown: string[];
+  checked: string; reread: boolean;
+  watched: { page: string | null; filings: string | null };
 }
 
 /** The trend pocket against SG Trend, DBMF against SG CTA, above cash:
@@ -180,5 +202,5 @@ export interface StackedRead {
   falls?: null | (Above & { months: number; of: number; leg_up: number; worst: (Above & { month: string })[] });
   years?: ({ year: number; from: string; to: string; partial: boolean } & Record<StackedLine, number>)[];
   headline?: { tone: Tone; text: string };
-  verdict?: { id: string; question: string; answer: string; text: string; tone: Tone }[];
+  verdict?: Answer[];
 }

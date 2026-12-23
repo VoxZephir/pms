@@ -4,12 +4,14 @@
  * did (above cash, where the exchange rate drops out). Every figure and
  * every sentence of judgement comes from `stacked.py`. */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 
 import { Lines, monthTicks } from "@/charts/Lines";
 import { Dot, Note, Panel, Reveal, Segmented, cx } from "@/components/ui";
 import { chf, day, frDate, monthLabel, signedRate } from "@/lib/format";
 import type { IndexLine, Savings, Stacked, StackedLine, StackedRead, TrendPeriods as TrendPeriodsData, TrendRead } from "@/lib/savings";
+
+import { H3, Small, TH, Verdict } from "./parts";
 
 type View = "value" | "pocket";
 type LineKey = StackedLine | IndexLine;
@@ -33,9 +35,6 @@ const LINES: Record<View, Line[]> = {
   ],
 };
 
-const TONE: Record<string, string> = { good: "text-good", warn: "text-warn", bad: "text-critical" };
-const MARK: Record<string, string> = { good: "✓", warn: "~", bad: "✗" };
-const TH = "border-b border-hairline text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted";
 const NUM = "num whitespace-nowrap px-3 py-2 text-right";
 
 function rateTone(v: number | null | undefined) {
@@ -86,17 +85,7 @@ export function StackedFund({ s }: { s: Savings }) {
     <Panel id="p-stacked" title={title} actions={toggle}
            hint={`${frDate(st.from!)} → ${frDate(st.to!)} · ${st.days} jours de cotation`}>
       <p className="max-w-[70ch] text-[17px] font-semibold leading-snug text-ink">{st.headline!.text}</p>
-      <ul className="mt-3 divide-y divide-hairline border-y border-hairline">
-        {st.verdict!.map((v) => (
-          <li key={v.id} className="grid gap-x-5 gap-y-0.5 py-2.5 md:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
-            <div className="min-w-0 text-[13.5px]">
-              <div className="text-muted">{v.question}</div>
-              <div className={cx("font-semibold", TONE[v.tone])}><span aria-hidden>{MARK[v.tone]} </span>{v.answer}</div>
-            </div>
-            <p className="min-w-0 text-[13.5px] leading-relaxed text-ink-2">{v.text}</p>
-          </li>
-        ))}
-      </ul>
+      <Verdict of={st.verdict!} />
 
       {pack.position && <Position pos={pack.position} />}
       <Curves st={st} />
@@ -122,15 +111,6 @@ export function StackedFund({ s }: { s: Savings }) {
         </Note>
       </Reveal>
     </Panel>
-  );
-}
-
-function H3({ children, sub }: { children: ReactNode; sub?: ReactNode }) {
-  return (
-    <>
-      <h3 className="text-[14px] font-semibold text-ink">{children}</h3>
-      {sub && <p className="mt-0.5 text-[12.5px] text-muted">{sub}</p>}
-    </>
   );
 }
 
@@ -235,17 +215,6 @@ function Curves({ st }: { st: StackedRead }) {
           {" "}Rendement exact, volatilité et pire baisse approchées.
         </Note>
       )}
-    </div>
-  );
-}
-
-function Small({ head, children }: { head: ReactNode[]; children: ReactNode }) {
-  return (
-    <div className="mt-2 overflow-x-auto">
-      <table className="w-full min-w-[300px] border-collapse text-[12.5px] sm:text-[13px]">
-        <thead><tr className={TH}>{head.map((h, i) => <th key={i} className={i ? "py-2 pl-2 text-right" : "py-2 pr-2 text-left"}>{h}</th>)}</tr></thead>
-        <tbody>{children}</tbody>
-      </table>
     </div>
   );
 }

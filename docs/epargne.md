@@ -440,6 +440,33 @@ DBMF 0,74. Au-dessus du cash et par an, la poche trend a fait +0,1 %, SG Trend �
 +4,5 % : la poche a fait comme les grands fonds trend, c'est DBMF qui sort du lot. Contre le
 S&P 500 seul, elle n'a rien ajouté, avec une pire baisse de 34 % contre 24 %.
 
+## RSST peut-il fermer ? (`fund.py`, 23.12)
+
+Le pari sur la prime de trend est pris en connaissance de cause ; la fermeture du fonds, non.
+Le panneau suit celui du fonds empilé et ne dépend pas de la fenêtre : une réponse, une dizaine
+de questions avec leurs documents, la taille dans le temps, les fonds frères, et la liste de ce
+qu'aucun document ne dit.
+
+**Deux sortes de faits, séparées.** Ce qui bouge est lu par `--fund` (et chaque jour par
+`--refresh`, si IBKR détient RSST) dans `data/fund.json` : actifs et parts des huit fonds dans
+les fichiers quotidiens de l'émetteur, la page de RSST, les dépôts à la SEC. Ce qui demande un
+lecteur (équipe, parts des gérants, porteurs, marge) est écrit dans `fund.py`, avec le jour de
+lecture (`CHECKED`) et le document. La skill `/due-diligence` relit tout, à la demande ; passé
+200 jours, le panneau dit lui-même qu'un rapport est paru depuis.
+
+- **Les entrées et sorties se lisent sur les parts en circulation**, pas sur les actifs, que la
+  bourse fait bouger aussi.
+- **La réponse du haut ne tient qu'à la taille et aux flux**, ce qui ferme un fonds. L'équipe et
+  les porteurs sont à surveiller, ils ne la changent pas. Seuils : 4 fois 50 M$ pour « largement »,
+  un tiers des parts parties en un an pour « il se vide ». Ce sont des choix, pas des mesures.
+- **50 M$** : 92 % des ETF américains fermés en 2025 étaient dessous (Cerulli). Cela ne dit pas
+  que 92 % des petits fonds ferment, et le texte ne le dit pas non plus.
+- **L'alerte vient des dépôts « 497 »** : une fermeture s'annonce par un supplément au prospectus.
+  La SEC ne donne pas le nom du fonds, seulement celui du fichier ; un dépôt sous un autre nom
+  passerait. La page du fonds, relue le même jour, est la deuxième chance.
+- `www.sec.gov` refuse les lectures automatiques (403) ; `data.sec.gov`, qui liste les dépôts,
+  les accepte. Les documents se lisent chez l'émetteur.
+
 ## Versements et valeur
 
 Sous la courbe, le panneau « Versements et valeur » compare ce qui a été versé dans le

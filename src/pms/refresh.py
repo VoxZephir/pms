@@ -1,5 +1,6 @@
 """What moves without a bank statement, fetched again: IBKR (the Flex
-service), the public indices and the 3a's proxies, the inflation, the crypto
+service), the public indices and the 3a's proxies, the inflation, the size of the
+stacked fund, the crypto
 (`docs/epargne.md`, « Rafraîchir »).
 
 One list of steps for the two callers: `run.bat` at launch (`--refresh
@@ -29,7 +30,7 @@ SHOWN_LINES = 3
 
 def steps(ledger_path: Path, inbox: Path) -> list[tuple[str, object]]:
     """(name, callable returning an exit code) for what is configured."""
-    from . import cli
+    from . import cli, fund
     data_dir = Path(ledger_path).parent
     out = []
     if (data_dir / "ibkr_flex.json").exists():
@@ -38,6 +39,10 @@ def steps(ledger_path: Path, inbox: Path) -> list[tuple[str, object]]:
     # The inflation is a nicety: a source that does not check out is said,
     # and does not hold back the day's refresh.
     out.append(("inflation", lambda: cli._cpi(ledger_path)))
+    # Whether RSST could close, for who holds it: a source down says so and,
+    # like the inflation, holds nothing back.
+    if fund.held(data_dir):
+        out.append(("fonds RSST", lambda: cli._fund(ledger_path) and 0))
     if any((Path(inbox) / "revolut" / "crypto").glob("*.csv")):
         out.append(("crypto", lambda: cli._crypto(ledger_path, None)))
     return out

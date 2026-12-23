@@ -101,6 +101,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--crypto", action="store_true",
                     help="lire le relevé crypto Revolut (inbox/revolut/crypto/) et "
                          "le valoriser aux cours publics (data/crypto.json)")
+    ap.add_argument("--fund", action="store_true",
+                    help="relire la taille de RSST et de ses fonds frères, sa page et ses dépôts "
+                         "à la SEC (data/fund.json)")
     ap.add_argument("--benchmarks", action="store_true",
                     help="capturer les indices de référence publics (S&P 500, "
                          "Nasdaq, or…) en CHF dans data/benchmarks.json")
@@ -183,6 +186,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.crypto:
         return _crypto(args.ledger, args.crypto_qty)
 
+    if args.fund:
+        return _fund(args.ledger)
     if args.benchmarks:
         return _benchmarks(args.ledger)
 
@@ -446,6 +451,23 @@ def _ibkr_flex(ledger_path: Path) -> int:
               f"allonger la période de la requête Flex, ou réimporter l'historique "
               f"(--ibkr-journal)", file=sys.stderr)
     return 0
+
+
+def _fund(ledger_path: Path) -> int:
+    """The stacked fund's size, its family's, its page and its SEC filings."""
+    from . import fund
+    path = ledger_path.parent / fund.NAME
+    snap = fund.capture(path)
+    read = fund.read(path)
+    last = read["sizes"][-1]
+    print(f"  {fund.FUND} : {last['assets']:.0f} M$ au {dt.date.fromisoformat(read['as_of']):%d.%m.%Y} · {read['headline']['text']}")
+    for alert in read["alerts"]:
+        print(f"  ! {alert}")
+    if read["reread"]:
+        print(f"  équipe, structure et porteurs relus le {read['checked']:%d.%m.%Y} : à relire (/due-diligence)")
+    if snap["failed"]:
+        print("  pas lu : " + ", ".join(snap["failed"]), file=sys.stderr)
+    return 1 if fund.FUND in snap["failed"] else 0
 
 
 def _cpi(ledger_path: Path) -> int:

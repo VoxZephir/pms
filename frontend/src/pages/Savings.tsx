@@ -22,6 +22,7 @@ import { useDesktop } from "@/lib/hooks";
 import type { PocketRow, Savings } from "@/lib/savings";
 import { useView } from "@/lib/url";
 import { Falls, MonthGrid, PocketCards, WhereFrom } from "./savings/Reads";
+import { FundCheck } from "./savings/Fund";
 import { StackedFund } from "./savings/Stacked";
 
 const PART_COLORS = ["var(--s0)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)"];
@@ -89,6 +90,7 @@ function SavingsBody({ s }: { s: Savings }) {
         <MonthGrid s={s} />
         <Falls s={s} />
         {s.stacked && <StackedFund s={s} />}
+        {s.stacked && <FundCheck f={s.stacked.fund} />}
         <Notes s={s} />
         <Pockets s={s} />
         <Allocation s={s} />

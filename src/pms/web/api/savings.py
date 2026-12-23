@@ -18,6 +18,7 @@ from ... import benchmarks as benchmarks_module
 from ... import crypto as crypto_module
 from ... import finpension as finpension_module
 from ... import fiscal
+from ... import fund as fund_module
 from ... import holdings as holdings_module
 from ... import ibkr as ibkr_module
 from ... import sg as sg_module
@@ -217,6 +218,7 @@ def _stacked(path, ibkr: dict, start: dt.date, end: dt.date) -> dict | None:
                  if p.get("name", "").upper() == stacked_module.FUND.upper()), None)
     if held is None:
         return None
+    fund = fund_module.read(path.with_name(fund_module.NAME))
     raw = (benchmarks_module.load_raw(path) or {}).get("series", {})
     loaded = {k: [(dt.date.fromisoformat(d), v) for d, v in raw.get(k) or []]
               for k in (*stacked_module.NEEDED, "tbill_usd", *benchmarks_module.MEMBERS)}
@@ -225,7 +227,7 @@ def _stacked(path, ibkr: dict, start: dt.date, end: dt.date) -> dict | None:
                                 stacked_module.CASH, "tbill_usd")
     window = stacked_module.analyse(series, start, end, indices)
     if window is None:
-        return {"missing": True, "position": None,
+        return {"missing": True, "position": None, "fund": fund,
                 "periods": stacked_module.periods(path.with_name("trend_periods.json"))}
     # The fund is older than the statement: "since launch" is not a window
     # the page can show, so it comes along, read up to the same end.
@@ -240,7 +242,7 @@ def _stacked(path, ibkr: dict, start: dt.date, end: dt.date) -> dict | None:
             ibkr.get("holdings") or [], held["name"], held.get("quantity") or 0.0, held["value"])
     return {
         "missing": False, "window": window, "launch": launch,
-        "position": position,
+        "position": position, "fund": fund,
         "sources": {k: benchmarks_module.source(k) for k in stacked_module.NEEDED},
         "periods": stacked_module.by_year(series, indices, end)
         or stacked_module.periods(path.with_name("trend_periods.json"), series),

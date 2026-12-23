@@ -32,10 +32,11 @@ uv lock                                  # après une modification des dépendan
 .venv/Scripts/python -m pms --crypto            # relevé crypto Revolut (inbox/revolut/crypto/), valorisé jour par jour
 .venv/Scripts/python -m pms --crypto --crypto-qty ETH=0.5,SOL=10   # idem, staking calé sur l'app
 .venv/Scripts/python -m pms --benchmarks        # indices de référence publics (S&P 500, Nasdaq, or…) en CHF, dividendes réinvestis
+.venv/Scripts/python -m pms --fund            # RSST peut-il fermer : taille des fonds, page, dépôts SEC (due diligence complète : skill /due-diligence)
 .venv/Scripts/python -m pms --backup [DOSSIER]  # zip chiffré de data/ + inbox/ (défaut OneDrive/PMS-sauvegardes), run.bat le lance
 .venv/Scripts/python -m pms --restore ARCHIVE [--into DOSSIER]   # déchiffrer une sauvegarde, sans rien écraser
 .venv/Scripts/python -m pms --ibkr              # IBKR depuis le service Flex (data/ibkr_flex.json), sans connecteur
-.venv/Scripts/python -m pms --refresh --daily   # IBKR, repères, indices du 3a, crypto, inflation : run.bat, une fois par jour
+.venv/Scripts/python -m pms --refresh --daily   # IBKR, repères, indices du 3a, crypto, inflation, taille de RSST : run.bat, une fois par jour
 .venv/Scripts/python -m pms --export out.xlsx   # ou out.csv
 .venv/Scripts/python -m pms --redact r.pdf      # caviarder (IBAN, noms, adresses) vers output/caviarde/ ; caviarder.bat
 .venv/Scripts/python -m pms --from 2025-01-01 --to 2025-12-31
@@ -89,6 +90,7 @@ inbox/ ─▶ banks ─▶ parser ─▶ ledger.json ─▶ categories ┤
 | `crypto.py` | relevé crypto Revolut → la poche « Crypto » : quantités jour par jour, flux, valeur aux cours publics figés (`data/crypto.json`, `--crypto`) |
 | `benchmarks.py` | catalogue d'indices de référence publics en CHF, dividendes réinvestis (`data/benchmarks.json`, `--benchmarks`), choisis dans l'URL (`?bench=`) ; capture aussi les composantes du fonds empilé, hors menu |
 | `stacked.py` | RSST fait-il son travail : une réponse et cinq questions (expositions, trend contre DBMF avec sa marge, contre le S&P 500 seul, mois de baisse), les mêmes achats placés ailleurs ; la poche trend se lit au-dessus du cash, où le change s'annule |
+| `fund.py` | RSST peut-il fermer : taille et parts des fonds de la gamme, page du fonds et dépôts SEC lus par `--fund` (`data/fund.json`) ; équipe, structure et porteurs relus à la main (skill `/due-diligence`), datés et sourcés |
 | `sg.py` | les indices SG Trend et SG CTA jour par jour : leurs rendements publiés respectés exactement, la forme entre deux prise à sept fonds de leurs membres (`benchmarks.MEMBERS`) ; prolongés par `--benchmarks` ; `data/sg_indices.json` |
 | `ai.py` | l'assistant, tenu court : fournisseur et modèle (choisis dans la page Assistant, `data/ai.json` : Claude, DeepSeek ou Ollama), clé par fournisseur, schéma de réponse, chiffres vérifiés contre les faits, noms masqués, journal et cache |
 | `assist/` | un module par tâche de l'assistant (`merchants`, `month`, `savings`, `questions`, ce qu'elles partagent dans `common`) : ce que chacune de l'assistant envoie et ce qui est fait de sa réponse : catégories des commerçants, revue en mots, « pourquoi ce mois », l'épargne en mots, question en français |
@@ -148,7 +150,7 @@ contre une première version qui semblait évidente.
 | `plans.py`, `hindsight.py`, `/previsions`, `views/previsions.py`, la courbe de patrimoine, le rendement par année et par poche, `freedom.py` | `docs/previsions.md` |
 | `/analyse`, `lookback.py`, `swiss.py`, `cpi.py`, le panneau « Dépenses par mois » et ses budgets, `plans.monthly_profile` | `docs/analyse.md` |
 | `frontend/`, `web/api/`, l'état dans l'URL, les graphiques, le sommaire et « Haut de page », le téléphone, le bouton ⟳, le brush, les panneaux repliés, les panneaux « Engagements sans passage récent », « D'où vient l'argent » et « Évolution des parts » | `docs/app-web.md` |
-| le panneau Épargne, le bouton « Rafraîchir », `refresh.py`, `ibkr.py`, `flex.py`, `finpension.py`, `snapshots.py`, `crypto.py`, `benchmarks.py`, `stacked.py`, `sg.py`, `fiscal.py`, `allocation.py`, `views/savings.py`, `views/savings_reads.py`, la skill `/epargne` | `docs/epargne.md` |
+| le panneau Épargne, le bouton « Rafraîchir », `refresh.py`, `ibkr.py`, `flex.py`, `finpension.py`, `snapshots.py`, `crypto.py`, `benchmarks.py`, `stacked.py`, `fund.py`, `sg.py`, `fiscal.py`, `allocation.py`, `views/savings.py`, `views/savings_reads.py`, les skills `/epargne` et `/due-diligence` | `docs/epargne.md` |
 | `export.py`, les routes d'export, l'écrivain xlsx | `docs/export.md` |
 | le reclassement en masse, les alias de bénéficiaires, le tri des Twint (`/corrections/tri`), les avances (`overrides.split_advances`, payé pour quelqu'un et remboursé), les notes sur un mouvement (`overrides.notes`), `tidy.py`, les filtres (dont le compte, `?acct=`) et le résumé de `/transactions` | `docs/corrections.md` |
 | `ai.py`, `assist/`, `twint.py`, `web/api/assist/`, `components/assist/`, tout ce qui appelle un modèle de langage | `docs/assistant.md` |
