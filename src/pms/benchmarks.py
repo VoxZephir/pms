@@ -60,7 +60,24 @@ COMPONENTS = [
      "Return Stacked US Stocks & Managed Futures ETF, dividendes réinvestis"),
     ("tbill", "Bons du Trésor US", "BIL", "USD",
      "SPDR Bloomberg 1-3 Month T-Bill ETF, dividendes réinvestis"),
+    # The same, left in dollars: the SG indices are published in dollars, and
+    # are read above cash there (`sg.py`).
+    ("tbill_usd", "Bons du Trésor US ($)", "BIL", None,
+     "SPDR Bloomberg 1-3 Month T-Bill ETF, en dollars"),
 ]
+# Mutual funds run by members of the SG indices, the daily shape of the
+# rebuilt SG Trend and SG CTA (`sg.py`).
+MEMBER_FUNDS = [
+    ("m_alphasimplex", "AlphaSimplex", "AMFAX", "USD", "Virtus AlphaSimplex Managed Futures Strategy"),
+    ("m_aqr", "AQR", "AQMIX", "USD", "AQR Managed Futures Strategy"),
+    ("m_ahl", "Man AHL", "AHLYX", "USD", "American Beacon AHL Managed Futures Strategy"),
+    ("m_winton", "Winton", "EVOIX", "USD", "Winton Managed Futures Trend"),
+    ("m_graham", "Graham", "LOTIX", "USD", "LoCorr Market Trend"),
+    ("m_pimco", "PIMCO", "PQTIX", "USD", "PIMCO TRENDS Managed Futures Strategy"),
+    ("m_campbell", "Campbell", "EBSIX", "USD", "Campbell Systematic Macro"),
+]
+MEMBERS = [key for key, *_ in MEMBER_FUNDS]
+COMPONENTS += MEMBER_FUNDS
 COMPONENT_KEYS = [key for key, *_ in COMPONENTS]
 DEFAULT = ("msci_world", "smi")
 # What a capture reads; a snapshot without it predates the switch and holds
@@ -87,7 +104,7 @@ def _entry(key: str) -> tuple:
 def label(key: str) -> str:
     """'S&P 500 (CHF)': converted series say so, the SMI needs not."""
     _, name, _, currency, _ = _entry(key)
-    return name if currency == "CHF" else f"{name} (CHF)"
+    return name if currency in ("CHF", None) else f"{name} (CHF)"
 
 
 def source(key: str) -> str:
@@ -103,7 +120,7 @@ def _get(url: str):
 
 
 def _fx(currency: str, start: dt.date, end: dt.date):
-    if currency == "CHF":
+    if currency in ("CHF", None):              # None: left in its own currency
         return lambda day: 1.0
     raw = _get(FX.format(start=(start - dt.timedelta(days=7)).isoformat(),
                          end=end.isoformat(), currency=currency))["rates"]

@@ -20,6 +20,7 @@ from ... import finpension as finpension_module
 from ... import fiscal
 from ... import holdings as holdings_module
 from ... import ibkr as ibkr_module
+from ... import sg as sg_module
 from ... import stacked as stacked_module
 from .. import periods
 from ..views.common import (
@@ -217,26 +218,32 @@ def _stacked(path, ibkr: dict, start: dt.date, end: dt.date) -> dict | None:
     if held is None:
         return None
     raw = (benchmarks_module.load_raw(path) or {}).get("series", {})
-    series = {k: [(dt.date.fromisoformat(d), v) for d, v in raw.get(k) or []]
-              for k in stacked_module.NEEDED}
-    window = stacked_module.analyse(series, start, end)
+    loaded = {k: [(dt.date.fromisoformat(d), v) for d, v in raw.get(k) or []]
+              for k in (*stacked_module.NEEDED, "tbill_usd", *benchmarks_module.MEMBERS)}
+    series = {k: loaded[k] for k in stacked_module.NEEDED}
+    indices = sg_module.indices(path.with_name(sg_module.NAME), loaded, benchmarks_module.MEMBERS,
+                                stacked_module.CASH, "tbill_usd")
+    window = stacked_module.analyse(series, start, end, indices)
     if window is None:
         return {"missing": True, "position": None,
                 "periods": stacked_module.periods(path.with_name("trend_periods.json"))}
     # The fund is older than the statement: "since launch" is not a window
     # the page can show, so it comes along, read up to the same end.
-    launch = stacked_module.analyse(series, dt.date.min, end)
-    by_period = (stacked_module.load_periods(path.with_name("trend_periods.json")) or {}).get("rows") or []
-    for read in (window, launch):
-        if read:
-            stacked_module.overlay(read, by_period, series[stacked_module.TREND])
+    launch = stacked_module.analyse(series, dt.date.min, end, indices)
+    # `ibkr.load` has already named the position's fields for the page.
+    position = None
+    if all(held.get(k) is not None for k in ("value", "pnl", "pnl_pct")):
+        position = {k: held[k] for k in ("value", "pnl", "pnl_pct")}
+        captured = str(ibkr.get("captured_at") or "9999")[:10]   # the day `value` is of
+        position["instead"] = stacked_module.same_money(
+            {k: [(d, v) for d, v in s if d.isoformat() <= captured] for k, s in series.items()},
+            ibkr.get("holdings") or [], held["name"], held.get("quantity") or 0.0, held["value"])
     return {
         "missing": False, "window": window, "launch": launch,
-        # `ibkr.load` has already named the position's fields for the page.
-        "position": ({k: held[k] for k in ("value", "pnl", "pnl_pct")}
-                     if all(held.get(k) is not None for k in ("value", "pnl", "pnl_pct")) else None),
+        "position": position,
         "sources": {k: benchmarks_module.source(k) for k in stacked_module.NEEDED},
-        "periods": stacked_module.periods(path.with_name("trend_periods.json")),
+        "periods": stacked_module.by_year(series, indices, end)
+        or stacked_module.periods(path.with_name("trend_periods.json"), series),
     }
 
 

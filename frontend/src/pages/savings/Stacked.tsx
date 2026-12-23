@@ -1,35 +1,42 @@
-/* Is the stacked fund doing its job? RSST against what it promises: a franc
- * of S&P 500 and a franc of managed futures, the second financed at the
- * T-bill rate. Every figure comes from `stacked.py`; the page only lays
- * them out. */
+/* Is the stacked fund doing its job? The title is a question, so the panel
+ * opens on its answer, then the five questions it is made of. Two charts,
+ * never one: what a franc became (in francs), and what the second franc
+ * did (above cash, where the exchange rate drops out). Every figure and
+ * every sentence of judgement comes from `stacked.py`. */
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import { Lines, monthTicks } from "@/charts/Lines";
-import { Callout, Dot, Note, Panel, Segmented, cx } from "@/components/ui";
-import { chf, day, frDate, signedRate } from "@/lib/format";
-import type { Savings, StackedLine, TrendPeriods as TrendPeriodsData, TrendRead } from "@/lib/savings";
+import { Dot, Note, Panel, Reveal, Segmented, cx } from "@/components/ui";
+import { chf, day, frDate, monthLabel, signedRate } from "@/lib/format";
+import type { IndexLine, Savings, Stacked, StackedLine, StackedRead, TrendPeriods as TrendPeriodsData, TrendRead } from "@/lib/savings";
 
-const LINES: { key: StackedLine; name: string; color: string; dash?: boolean; width: number; why: string }[] = [
-  { key: "fund", name: "RSST", color: "var(--s0)", width: 2.5, why: "le fonds, dividendes réinvestis" },
-  { key: "replica", name: "Réplique", color: "var(--ink-2)", dash: true, width: 1.75,
-    why: "S&P 500 + managed futures − bons du Trésor : ce que le fonds promet" },
-  { key: "stocks", name: "S&P 500", color: "var(--s2)", width: 1.5, why: "la jambe actions seule" },
-  { key: "trend", name: "DBMF", color: "var(--s3)", width: 1.5, why: "managed futures : réplique l'indice SG CTA" },
-  { key: "leg", name: "Jambe trend de RSST", color: "var(--s4)", width: 1.5,
-    why: "RSST − S&P 500 + bons du Trésor : le trend que le fonds a vraiment livré" },
-];
+type View = "value" | "pocket";
+type LineKey = StackedLine | IndexLine;
+interface Line { key: LineKey; name: string; color: string; dash?: boolean; width: number; why: string }
 
-// The SG indices: no daily series, their period ends joined, each from the
-// level of the line it is compared with (`stacked.overlay`).
-const SG_LINES: { key: "sg_trend" | "sg_cta"; name: string; color: string; why: string }[] = [
-  { key: "sg_trend", name: "SG Trend", color: "var(--s4)",
-    why: "indice de la poche trend de RSST · fins de période reliées, part du niveau de la jambe trend" },
-  { key: "sg_cta", name: "SG CTA", color: "var(--s3)",
-    why: "indice de DBMF · fins de période reliées, part du niveau de DBMF" },
-];
+const LINES: Record<View, Line[]> = {
+  value: [
+    { key: "fund", name: "RSST", color: "var(--s0)", width: 2.5, why: "le fonds, dividendes réinvestis" },
+    { key: "stocks", name: "S&P 500 seul", color: "var(--s2)", width: 1.75, why: "sans le second franc" },
+    { key: "replica", name: "Réplique", color: "var(--ink-2)", dash: true, width: 1.5,
+      why: "S&P 500 + DBMF − bons du Trésor : le même montage avec un autre fonds trend" },
+  ],
+  pocket: [
+    { key: "leg", name: "Poche trend de RSST", color: "var(--s0)", width: 2.5, why: "RSST sans son franc d'actions" },
+    { key: "trend", name: "DBMF", color: "var(--s3)", width: 1.75, why: "un autre fonds trend, qui réplique SG CTA" },
+    // Dashed: rebuilt between published figures, not a quoted price.
+    { key: "sg_trend", name: "SG Trend", color: "var(--s0)", dash: true, width: 1.5,
+      why: "l'indice des grands fonds trend, celui de la poche" },
+    { key: "sg_cta", name: "SG CTA", color: "var(--s3)", dash: true, width: 1.5,
+      why: "l'indice plus large que DBMF réplique" },
+  ],
+};
 
 const TONE: Record<string, string> = { good: "text-good", warn: "text-warn", bad: "text-critical" };
+const MARK: Record<string, string> = { good: "✓", warn: "~", bad: "✗" };
+const TH = "border-b border-hairline text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted";
+const NUM = "num whitespace-nowrap px-3 py-2 text-right";
 
 function rateTone(v: number | null | undefined) {
   if (v == null) return "";
@@ -44,10 +51,7 @@ export function StackedFund({ s }: { s: Savings }) {
   // current month, the default) gives way to the fund's whole history.
   const [choice, setSpan] = useState<"window" | "launch" | null>(null);
   const span = choice ?? (pack.window?.short && pack.launch && !pack.launch.short ? "launch" : "window");
-  const [hidden, setHidden] = useState<Set<string>>(() => new Set(["stocks"]));
   const st = (span === "launch" ? pack.launch : pack.window) ?? pack.window;
-  const rows = useMemo(() => st?.rows ?? [], [st]);
-  const xs = useMemo(() => rows.map((r) => day(r.date).getTime()), [rows]);
 
   const title = "RSST fait-il son travail ?";
   if (pack.missing || !st) {
@@ -70,141 +74,234 @@ export function StackedFund({ s }: { s: Savings }) {
           {st.days ?? 0} jours de cotation sur la fenêtre : trop peu pour une volatilité ou une régression (40 au moins).
           {toggle && " « Depuis le lancement » lit le fonds sur toute son histoire."}
         </Note>
+        {pack.position && <Position pos={pack.position} />}
         {pack.periods && <TrendPeriods p={pack.periods} />}
       </Panel>
     );
   }
 
-  const stats = st.stats!;
-  const tr = st.tracking!;
+  const gap = st.gap!;
   const fit = st.regression;
-  const yearly = stats.fund.annual != null;
-  const shown = (k: StackedLine) => (yearly ? stats[k].annual : stats[k].total);
-  const pos = pack.position;
-  const sgLines = SG_LINES.filter((l) => rows.some((r) => r[l.key] != null));
-
   return (
     <Panel id="p-stacked" title={title} actions={toggle}
-           hint={`${frDate(st.from!)} → ${frDate(st.to!)} · ${st.days} jours de cotation · en CHF`}>
-      <ul className="mb-4 space-y-1.5 text-[13.5px]">
-        {(st.verdict ?? []).map((v) => (
-          <li key={v.text} className="flex gap-2">
-            <span className={cx("font-semibold", TONE[v.tone])} aria-hidden>{v.tone === "good" ? "✓" : v.tone === "warn" ? "~" : "✗"}</span>
-            <span>{v.text}</span>
+           hint={`${frDate(st.from!)} → ${frDate(st.to!)} · ${st.days} jours de cotation`}>
+      <p className="max-w-[70ch] text-[17px] font-semibold leading-snug text-ink">{st.headline!.text}</p>
+      <ul className="mt-3 divide-y divide-hairline border-y border-hairline">
+        {st.verdict!.map((v) => (
+          <li key={v.id} className="grid gap-x-5 gap-y-0.5 py-2.5 md:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
+            <div className="min-w-0 text-[13.5px]">
+              <div className="text-muted">{v.question}</div>
+              <div className={cx("font-semibold", TONE[v.tone])}><span aria-hidden>{MARK[v.tone]} </span>{v.answer}</div>
+            </div>
+            <p className="min-w-0 text-[13.5px] leading-relaxed text-ink-2">{v.text}</p>
           </li>
         ))}
       </ul>
 
-      <Lines xs={xs} height={240} zero={false}
-             series={[
-               ...LINES.filter((l) => !hidden.has(l.key)).map((l) => ({
-                 key: l.key, name: l.name, color: l.color, dash: l.dash, width: l.width,
-                 values: rows.map((r) => r[l.key]),
-               })),
-               ...sgLines.filter((l) => !hidden.has(l.key)).map((l) => ({
-                 key: l.key, name: l.name, color: l.color, dash: true, width: 1.75,
-                 values: rows.map((r) => r[l.key] ?? null),
-               })),
-             ]}
+      {pack.position && <Position pos={pack.position} />}
+      <Curves st={st} />
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <Years st={st} />
+        {st.falls && <Falls falls={st.falls} />}
+      </div>
+      {pack.periods && <TrendPeriods p={pack.periods} />}
+
+      <Reveal className="mt-4" summary="Méthode et mesures">
+        <Note className="mt-2">
+          Pour chaque franc, RSST tient un franc d'actions américaines et un franc de managed futures (trend), le second financé au taux des bons du Trésor.
+          La <b className="text-ink-2">poche trend</b> est ce qui reste du fonds sans son franc d'actions, frais compris, rebalancé chaque jour.
+          Elle se lit au-dessus du cash : le dollar, que le fonds et DBMF portent tous deux, s'y annule au lieu de les faire paraître semblables.
+          La <b className="text-ink-2">réplique</b> refait le montage avec DBMF ; l'écart du fonds à sa réplique et celui de sa poche à DBMF sont donc un seul et même écart.
+          « À ± près » : ce que le hasard seul peut produire 19 fois sur 20 sur une période aussi longue.
+        </Note>
+        <Note>
+          Écart de suivi à la réplique : {(gap.error_pa * 100).toFixed(1)} % par an.
+          {fit && <> Régression sur {fit.days} jours : bêta actions {fit.beta_stocks.toFixed(2)}, bêta trend {fit.beta_trend.toFixed(2)},
+            alpha {signedRate(fit.alpha_pa)} par an, R² {fit.r2 == null ? "—" : fit.r2.toFixed(2)}.</>}
+          {pack.sources && <> Sources : {Object.values(pack.sources).join(" ; ")}.</>}
+        </Note>
+      </Reveal>
+    </Panel>
+  );
+}
+
+function H3({ children, sub }: { children: ReactNode; sub?: ReactNode }) {
+  return (
+    <>
+      <h3 className="text-[14px] font-semibold text-ink">{children}</h3>
+      {sub && <p className="mt-0.5 text-[12.5px] text-muted">{sub}</p>}
+    </>
+  );
+}
+
+/** The holder's own francs: what the same purchases would be worth elsewhere. */
+function Position({ pos }: { pos: NonNullable<Stacked["position"]> }) {
+  const alt = pos.instead;
+  const gain = (
+    <span className={rateTone(pos.pnl)}>{pos.pnl >= 0 ? "+" : "−"}{chf(Math.abs(pos.pnl), 0)} CHF ({pos.pnl_pct >= 0 ? "+" : ""}{pos.pnl_pct.toFixed(1)} %)</span>
+  );
+  if (!alt) {
+    return <p className="mt-4 text-[13.5px]"><b>Ta position</b> : {chf(pos.value, 0)} CHF, {gain} latents sur le prix moyen d'achat.</p>;
+  }
+  const options = [
+    { name: "En RSST", value: pos.value, sub: <>{gain} latents</> },
+    ...([["Dans le S&P 500 seul", alt.stocks], ["Dans la réplique", alt.replica]] as const).map(([name, value]) => ({
+      name, value,
+      sub: <>{value >= pos.value ? "+" : "−"}{chf(Math.abs(value - pos.value), 0)} CHF par rapport à RSST</>,
+    })),
+  ];
+  return (
+    <div id="stacked-position" className="mt-5">
+      <H3 sub={`Tes ${alt.purchases} achats depuis le ${frDate(alt.since)}, les mêmes jours et pour les mêmes montants, ventes comprises.`}>Et avec ton argent ?</H3>
+      <div className="mt-2 grid gap-3 sm:grid-cols-3">
+        {options.map((o) => (
+          <div key={o.name} className="min-w-0 rounded-lg border border-hairline p-3">
+            <div className="eyebrow">{o.name}</div>
+            <div className="num mt-1 text-[18px] font-semibold">{chf(o.value, 0)} CHF</div>
+            <div className="mt-0.5 text-[12px] text-muted">{o.sub}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Curves({ st }: { st: StackedRead }) {
+  const [view, setView] = useState<View>("value");
+  const rows = useMemo(() => st.rows ?? [], [st]);
+  const xs = useMemo(() => rows.map((r) => day(r.date).getTime()), [rows]);
+  const lines = LINES[view].filter((l) => rows.some((r) => r[l.key] != null));
+  const stats = st.stats!;
+  const yearly = stats.fund.annual != null;
+  const rebuilt = view === "pocket" ? st.indices?.sg_trend ?? st.indices?.sg_cta : undefined;
+  return (
+    <div id="stacked-curves" className="mt-6">
+      <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <H3 sub={view === "value" ? "En francs, dividendes réinvestis." : "Au-dessus du cash : l'apport du second franc, sans l'effet du dollar."}>
+            {view === "value" ? "Ce que sont devenus 100 CHF" : "Ce qu'a fait le second franc"}
+          </H3>
+        </div>
+        <Segmented size="sm" label="Courbe" value={view} onChange={(id) => setView(id as View)}
+                   options={[{ id: "value", label: "100 CHF" }, { id: "pocket", label: "Poche trend" }]} />
+      </div>
+      <Lines xs={xs} height={260} zero={false}
+             series={lines.map((l) => ({ key: l.key, name: l.name, color: l.color, dash: l.dash, width: l.width, values: rows.map((r) => r[l.key] ?? null) }))}
              format={(v) => v.toFixed(0)}
              tipFormat={(v) => v.toFixed(1)}
              xLabel={(i) => frDate(rows[i].date)}
              xTicks={(w) => monthTicks(xs, w, 64)}
              refs={[{ value: 100, color: "var(--axis)", dash: true }]}
-             ariaLabel="RSST, sa réplique et ses composantes, base 100" />
-      <div className="mt-3 flex flex-wrap gap-2">
-        {[...LINES, ...sgLines.map((l) => ({ ...l, dash: true }))].map((l) => {
-          const off = hidden.has(l.key);
-          return (
-            <button key={l.key} type="button" aria-pressed={!off} title={l.why}
-                    onClick={() => setHidden((h) => { const n = new Set(h); if (off) n.delete(l.key); else n.add(l.key); return n; })}
-                    className={cx("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px] transition",
-                      off ? "border-hairline text-muted line-through" : "border-hairline-2 text-ink-2 hover:bg-surface-2")}>
-              {l.dash ? <i className="h-0 w-3 border-t-2 border-dashed" style={{ borderColor: l.color }} /> : <Dot color={l.color} />}
-              {l.name}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="-mx-4 mt-4 overflow-x-auto sm:-mx-5">
-        <table className="w-full min-w-[620px] border-collapse text-[13px]">
+             ariaLabel={view === "value" ? "100 CHF dans RSST, le S&P 500 et la réplique" : "La poche trend de RSST, DBMF et les indices SG, au-dessus du cash, base 100"} />
+      <div className="-mx-4 mt-2 overflow-x-auto sm:-mx-5">
+        <table className="w-full min-w-[560px] border-collapse text-[13px]">
           <thead>
-            <tr className="border-b border-hairline text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted">
+            <tr className={TH}>
               <th className="px-4 py-2 text-left sm:px-5" />
               <th className="px-3 py-2 text-right">{yearly ? "Par an" : "Période"}</th>
               <th className="px-3 py-2 text-right">Volatilité</th>
               <th className="px-3 py-2 text-right">Pire baisse</th>
-              <th className="px-3 py-2 text-right">Corr. S&amp;P</th>
+              <th className="px-3 py-2 text-right" title="corrélation au S&P 500, au-dessus du cash">Corr. S&amp;P</th>
             </tr>
           </thead>
           <tbody>
-            {LINES.map((l) => (
-              <tr key={l.key} className="border-b border-hairline last:border-0">
-                <td className="px-4 py-2 sm:px-5">
-                  <span className="inline-flex items-center gap-1.5 font-medium">
-                    {l.dash ? <i className="h-0 w-3 border-t-2 border-dashed" style={{ borderColor: l.color }} /> : <Dot color={l.color} />}{l.name}
-                  </span>
-                  <div className="text-[11.5px] text-muted">{l.why}</div>
-                </td>
-                <td className={cx("num whitespace-nowrap px-3 py-2 text-right", rateTone(shown(l.key)))}>{signedRate(shown(l.key))}</td>
-                <td className="num whitespace-nowrap px-3 py-2 text-right">{(stats[l.key].vol * 100).toFixed(1)} %</td>
-                <td className="num whitespace-nowrap px-3 py-2 text-right text-critical">{signedRate(stats[l.key].drawdown)}</td>
-                <td className="num whitespace-nowrap px-3 py-2 text-right">{stats[l.key].corr_stocks == null ? "—" : stats[l.key].corr_stocks!.toFixed(2)}</td>
-              </tr>
-            ))}
+            {lines.map((l) => {
+              const index = l.key === "sg_trend" || l.key === "sg_cta" ? st.indices![l.key]! : null;
+              const f = index ?? stats[l.key as StackedLine];
+              const rate = yearly ? f.annual : f.total;
+              return (
+                <tr key={l.key} className="border-b border-hairline last:border-0">
+                  <td className="px-4 py-2 sm:px-5">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      {l.dash ? <i className="h-0.5 w-3.5 shrink-0" style={{ background: `linear-gradient(90deg, ${l.color} 40%, transparent 40% 60%, ${l.color} 60%)` }} /> : <Dot color={l.color} />}{l.name}
+                    </span>
+                    <div className="text-[11.5px] text-muted">{l.why}{index && !index.whole && ` ; depuis le ${frDate(index.from)}`}</div>
+                  </td>
+                  <td className={cx(NUM, rateTone(rate))}>{rate == null ? "—" : signedRate(rate)}</td>
+                  <td className={NUM}>{(f.vol * 100).toFixed(1)} %</td>
+                  <td className={cx(NUM, "text-critical")}>{signedRate(f.drawdown)}</td>
+                  <td className={NUM}>{f.corr_stocks == null ? "—" : f.corr_stocks.toFixed(2)}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
-
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Tile label="Écart à la réplique" value={signedRate(yearly ? tr.difference_pa : tr.difference)}
-              tone={rateTone(yearly ? tr.difference_pa : tr.difference)}
-              sub={yearly ? "par an, frais compris" : "sur la période, frais compris"} />
-        <Tile label="Écart de suivi" value={`${(tr.error_pa * 100).toFixed(1)} %`}
-              sub={`par an · corrélation ${tr.corr == null ? "—" : tr.corr.toFixed(2)}`} />
-        {fit && <Tile label="Bêtas actions · trend" value={`${fit.beta_stocks.toFixed(2)} · ${fit.beta_trend.toFixed(2)}`}
-                      sub={`1 · 1 visés · R² ${fit.r2 == null ? "—" : fit.r2.toFixed(2)}`} />}
-        {st.falls && <Tile label="Mois où le S&P 500 baisse" value={`${st.falls.months} sur ${st.falls.of}`}
-                           sub={`en moyenne : S&P ${signedRate(st.falls.stocks)}, RSST ${signedRate(st.falls.fund)}, trend ${signedRate(st.falls.leg)} (positive ${st.falls.leg_up} fois)`} />}
-      </div>
-
-      {pack.periods && <TrendPeriods p={pack.periods} />}
-
-      {pos && (
-        <Callout className="mt-4" title="Ta position">
-          {chf(pos.value, 0)} CHF à la dernière capture IBKR ·{" "}
-          <span className={rateTone(pos.pnl)}>{pos.pnl >= 0 ? "+" : "−"}{chf(Math.abs(pos.pnl), 0)} CHF ({pos.pnl_pct >= 0 ? "+" : ""}{pos.pnl_pct.toFixed(1)} %)</span> latents,
-          contre le prix moyen d'achat. Le panneau juge le fonds, pas le moment de tes achats.
-        </Callout>
+      {rebuilt && (
+        <Note>
+          SG ne publie pas l'historique quotidien de ses indices : ils sont reconstitués (tirets). Leurs rendements publiés sont respectés
+          exactement, {rebuilt.published} points sur la période, presque toujours des fins de mois. Entre deux, la forme vient de sept fonds américains gérés par des membres de ces indices.
+          {rebuilt.check && <> Sans connaître le mois, ces fonds le retrouvent à {(rebuilt.check.error * 100).toFixed(1)} point près environ (corrélation {rebuilt.check.corr.toFixed(2)} sur {rebuilt.check.months} mois).</>}
+          {" "}Rendement exact, volatilité et pire baisse approchées.
+        </Note>
       )}
-
-      <Note>
-        <b className="text-ink-2">Comment lire.</b> Le fonds promet, pour chaque franc, un franc d'actions américaines et un franc de managed futures ;
-        le second est financé au taux des bons du Trésor. La réplique fait ce calcul jour par jour ; en francs, le change s'y annule exactement.
-        La jambe trend retire au fonds son franc d'actions : c'est le trend qu'il a vraiment livré. Le fonds managed futures (DBMF) est un repère,
-        pas le modèle de RSST : un écart dit aussi que les deux modèles trend diffèrent, pas seulement que le fonds coûte.
-        Le bêta trend mesuré contre ce repère est tiré vers le bas pour la même raison.
-        {sgLines.length > 0 && " SG Trend et SG CTA n'ont pas de série quotidienne publique : leurs lignes relient les fins de période du tableau plus bas, converties en francs, et partent du niveau de la ligne à laquelle chacune se compare (la jambe trend, DBMF)."}
-        {pack.sources && <> Sources : {Object.values(pack.sources).join(" ; ")}.</>}
-      </Note>
-    </Panel>
+    </div>
   );
 }
 
-/** A return already in % (12.3), signed. */
-function sp(v: number) {
-  if (Math.abs(v) < 0.05) return "0.0 %";
-  return `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)} %`;
+function Small({ head, children }: { head: ReactNode[]; children: ReactNode }) {
+  return (
+    <div className="mt-2 overflow-x-auto">
+      <table className="w-full min-w-[300px] border-collapse text-[12.5px] sm:text-[13px]">
+        <thead><tr className={TH}>{head.map((h, i) => <th key={i} className={i ? "py-2 pl-2 text-right" : "py-2 pr-2 text-left"}>{h}</th>)}</tr></thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function Cells({ of }: { of: number[] }) {
+  return of.map((v, i) => <td key={i} className={cx("num whitespace-nowrap py-2 pl-2 text-right", rateTone(v))}>{signedRate(v)}</td>);
+}
+
+function Years({ st }: { st: StackedRead }) {
+  return (
+    <div className="min-w-0">
+      <H3 sub="RSST et S&P 500 en francs ; la poche et DBMF au-dessus du cash.">Année par année</H3>
+      <Small head={["", "RSST", "S&P 500", "Poche", "DBMF"]}>
+        {st.years!.map((y) => (
+          <tr key={y.year} className="border-b border-hairline last:border-0" title={`${frDate(y.from)} → ${frDate(y.to)}`}>
+            <td className="py-2 pr-2">{y.year}{y.partial && <span className="text-muted"> (partielle)</span>}</td>
+            <Cells of={[y.fund, y.stocks, y.leg, y.trend]} />
+          </tr>
+        ))}
+      </Small>
+    </div>
+  );
+}
+
+function Falls({ falls }: { falls: NonNullable<StackedRead["falls"]> }) {
+  return (
+    <div className="min-w-0">
+      <H3 sub="Tout au-dessus du cash. Une poche positive amortit la baisse.">Les pires mois du S&amp;P 500</H3>
+      <Small head={["", "S&P 500", "RSST", "Poche", "DBMF"]}>
+        {falls.worst.map((m) => (
+          <tr key={m.month} className="border-b border-hairline">
+            <td className="py-2 pr-2">{monthLabel(m.month)}</td>
+            <Cells of={[m.stocks, m.fund, m.leg, m.trend]} />
+          </tr>
+        ))}
+        <tr className="font-semibold">
+          <td className="py-2 pr-2 font-normal text-muted">Moyenne des {falls.months} baisses</td>
+          <Cells of={[falls.stocks, falls.fund, falls.leg, falls.trend]} />
+        </tr>
+      </Small>
+    </div>
+  );
+}
+
+/** A return already in % (12.3), signed; a gap between two is in points. */
+function sp(v: number, unit = "%") {
+  if (Math.abs(v) < 0.05) return `0.0 ${unit}`;
+  return `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)} ${unit}`;
 }
 
 function pctTone(v: number) {
   return v >= 0.05 ? "text-good" : v <= -0.05 ? "text-critical" : "";
 }
 
-/** The pocket against its index, DBMF against its own, above cash, period
- * by period then cumulated: the skill's reading, figures gathered by hand
- * since SG keeps its index histories private. */
+/** The pocket against its index, DBMF against its own, above cash, year by
+ * year then cumulated: the same days as the curve. */
 function TrendPeriods({ p }: { p: TrendPeriodsData }) {
   const cols: { key: keyof TrendRead; label: string; gap?: boolean }[] = [
     { key: "pocket", label: "Poche trend RSST" },
@@ -215,14 +312,14 @@ function TrendPeriods({ p }: { p: TrendPeriodsData }) {
     { key: "gap_cta", label: "DBMF − SG CTA", gap: true },
   ];
   const cells = (r: TrendRead, strong = false) => cols.map((c) => (
-    <td key={c.key} className={cx("num whitespace-nowrap px-3 py-2 text-right", c.gap && pctTone(r[c.key]), strong && "font-semibold")}>{sp(r[c.key])}</td>
+    <td key={c.key} className={cx("num whitespace-nowrap px-3 py-2 text-right", c.gap && pctTone(r[c.key]), strong && "font-semibold")}>{sp(r[c.key], c.gap ? "pts" : "%")}</td>
   ));
   return (
     <div id="stacked-periods" className="mt-5">
-      <h3 className="text-[14px] font-semibold text-ink">Contre les indices SG, en excès du cash</h3>
-      <p className="mt-0.5 text-[12.5px] text-muted">
-        Rendements totaux en USD par période ; la poche est RSST moins le S&amp;P 500 TR, nette des frais du fonds ; les indices et DBMF moins les bons du Trésor.
-      </p>
+      <H3 sub="Au-dessus du cash. SG Trend est l'indice de la poche de RSST ; SG CTA est celui que DBMF réplique.">
+        Contre les indices des grands fonds trend
+      </H3>
+      <p className="mt-2 text-[13.5px]">{p.reading}</p>
       <div className="-mx-4 mt-2 overflow-x-auto sm:-mx-5">
         <table className="w-full min-w-[680px] border-collapse text-[13px]">
           <thead>
@@ -245,21 +342,13 @@ function TrendPeriods({ p }: { p: TrendPeriodsData }) {
           </tbody>
         </table>
       </div>
-      <Note>
-        SG ne publie pas l'historique de ses indices : ces chiffres sont rassemblés à la main (skill <code>analyse-poche-trend-rsst</code>),
-        la source de chaque ligne au survol. {p.estimated && "Certaines cases sont déduites ou estimées : environ ±1 point par chiffre. "}
-        {p.note}
-      </Note>
-    </div>
-  );
-}
-
-function Tile({ label, value, sub, tone }: { label: string; value: string; sub: string; tone?: string }) {
-  return (
-    <div className="rounded-lg border border-hairline p-3">
-      <div className="eyebrow">{label}</div>
-      <div className={cx("num mt-1 text-[18px] font-semibold", tone)}>{value}</div>
-      <div className="mt-0.5 text-[12px] text-muted">{sub}</div>
+      {!p.daily && (
+        <Note>
+          La poche et DBMF sont calculés jour par jour, comme sur la courbe. SG ne publie pas l'historique de ses indices : les leurs sont
+          rassemblés à la main (skill <code>analyse-poche-trend-rsst</code>), la source de chaque ligne au survol. {p.estimated && "Certaines cases sont déduites ou estimées : environ ±1 point par chiffre. "}
+          {p.note}
+        </Note>
+      )}
     </div>
   );
 }

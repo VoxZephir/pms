@@ -390,7 +390,7 @@ def _ibkr_journal(ledger_path: Path) -> int:
 
 def _benchmarks(ledger_path: Path) -> int:
     """The public indices, recaptured whole; the 3a's proxies, extended."""
-    from . import benchmarks, snapshots
+    from . import benchmarks, sg, snapshots
     data_dir = ledger_path.parent
     snap = benchmarks.capture(data_dir / "benchmarks.json", dt.date(2023, 1, 1))
     for key, series in snap["series"].items():
@@ -400,6 +400,13 @@ def _benchmarks(ledger_path: Path) -> int:
     if snap["failed"]:
         print("  échec : " + ", ".join(snap["failed"]), file=sys.stderr)
         code = 1
+    # A nicety: the SG lines stop a day earlier, nothing else depends on it.
+    try:
+        day = sg.capture(data_dir / sg.NAME)
+        print(f"  indices SG Trend et SG CTA : jusqu'au {day}" if day
+              else "  indices SG : début de mois, rien de neuf")
+    except (OSError, ValueError) as exc:
+        print(f"  indices SG pas prolongés ({type(exc).__name__})")
     finp = data_dir / "finpension.json"
     if finp.exists():
         raw = json.loads(finp.read_text(encoding="utf-8"))
