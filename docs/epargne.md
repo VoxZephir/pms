@@ -430,7 +430,10 @@ SG Trend, DBMF contre SG CTA, depuis les mêmes jours que la courbe. Sans `sg_in
 le panneau retombe sur `stacked.periods`, les rendements rassemblés à la main par la skill
 `analyse-poche-trend-rsst` (`data/trend_periods.json`). La skill soustrait un rendement annuel
 du S&P 500 à un rendement annuel de RSST, ce qui ignore le rebalancement quotidien (−6,0 % au
-lieu de −4,3 % en 2024) : son tableau de bord donne donc d'autres chiffres.
+lieu de −4,3 % en 2024). Son tableau de bord claude.ai ne suit plus cette méthode depuis le
+23.12 : il lit les rendements mensuels de `data/trend_months.py`, calculés depuis les mêmes
+séries que le panneau, et donne les mêmes chiffres. Pour le tenir à jour : `--benchmarks`,
+relancer ce script avec la date de fin, remplacer le fichier du tableau de bord.
 
 Mesuré au 21.12.2026 depuis le lancement : bêta actions 1,12, bêta trend 0,84, corrélation à
 DBMF 0,74. Au-dessus du cash et par an, la poche trend a fait +0,1 %, SG Trend −0,6 %, DBMF
