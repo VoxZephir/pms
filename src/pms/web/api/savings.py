@@ -229,20 +229,14 @@ def _stacked(path, ibkr: dict, start: dt.date, end: dt.date) -> dict | None:
     by_period = (stacked_module.load_periods(path.with_name("trend_periods.json")) or {}).get("rows") or []
     for read in (window, launch):
         if read:
-            stacked_module.overlay(read, by_period)
-    # `ibkr.load` has already named the position's fields for the page.
-    position = None
-    if all(held.get(k) is not None for k in ("value", "pnl", "pnl_pct")):
-        position = {k: held[k] for k in ("value", "pnl", "pnl_pct")}
-        captured = str(ibkr.get("captured_at") or "9999")[:10]   # the day `value` is of
-        position["instead"] = stacked_module.same_money(
-            {k: [(d, v) for d, v in s if d.isoformat() <= captured] for k, s in series.items()},
-            ibkr.get("holdings") or [], held["name"], held.get("quantity") or 0.0, held["value"])
+            stacked_module.overlay(read, by_period, series[stacked_module.TREND])
     return {
         "missing": False, "window": window, "launch": launch,
-        "position": position,
+        # `ibkr.load` has already named the position's fields for the page.
+        "position": ({k: held[k] for k in ("value", "pnl", "pnl_pct")}
+                     if all(held.get(k) is not None for k in ("value", "pnl", "pnl_pct")) else None),
         "sources": {k: benchmarks_module.source(k) for k in stacked_module.NEEDED},
-        "periods": stacked_module.periods(path.with_name("trend_periods.json"), series),
+        "periods": stacked_module.periods(path.with_name("trend_periods.json")),
     }
 
 
